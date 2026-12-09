@@ -1,0 +1,74 @@
+def _common(p: argparse.ArgumentParser, *, top: bool) -> None:
+    d: dict[str, Any] = {} if top else {"default": argparse.SUPPRESS}
+    p.add_argument("--config", metavar="PATH", help="instance configuration file (required)", **({"default": None} if top else d))
+    p.add_argument("--json", action="store_true", help="machine-readable output", **({} if top else d))
+    p.add_argument("--fake-provider", metavar="SCENARIO", help="SIMULATION: use the offline fake provider with this scenario",
+                   **({"default": None} if top else d))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="scheduler", description="Allowance scheduler (see OPERATIONS.md)")
+    _common(parser, top=True)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add(name: str, help_: str) -> argparse.ArgumentParser:
+        p = sub.add_parser(name, help=help_)
+        _common(p, top=False)
+        return p
+
+    p = add("enqueue", "validate and insert a task submission (idempotent), then wake the worker")
+    p.add_argument("task", help="task submission JSON file")
+    p = add("status", "persisted task and attempt states, reasons, ledger and policy revision")
+    p.add_argument("--metrics", action="store_true", help="include utilization metrics")
+    p.add_argument("--since", metavar="ISO", help="restrict metrics to activity since this instant")
+    p.add_argument("--all", action="store_true", help="list terminal tasks too")
+    p = add("run", "evaluate and dispatch: --dry-run, --once, or loop until stopped")
+    p.add_argument("--dry-run", action="store_true", help="evaluate only: no turn, reservation, charge or state change")
+    p.add_argument("--once", action="store_true", help="dispatch at most one eligible attempt, settle, exit")
+    p.add_argument("--live-quota-read", action="store_true", help="with --dry-run: use read-only live quota reads")
+    p.add_argument("--exit-when-empty", action="store_true", help="loop mode: exit when the queue is empty")
+    for name in ("pause", "resume"):
+        p = add(name, f"{name} admissions (persisted, wakes the worker)")
+        p.add_argument("--reason")
+        p.add_argument("--actor", default="operator")
+    p = add("cancel", "cancel a task (terminalize waiting work or request interruption of an active turn)")
+    p.add_argument("task_id")
+    p.add_argument("--reason")
+    p.add_argument("--actor", default="operator")
+    p = add("reconcile", "record operator evidence and resolve an outstanding attempt")
+    p.add_argument("attempt_id")
+    p.add_argument("--evidence", required=True, metavar="FILE", help="JSON file with terminal_status evidence")
+    p.add_argument("--reason", required=True)
+    p.add_argument("--actor", default="operator")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--charge-bp", type=int, metavar="BP", help="documented charged amount")
+    g.add_argument("--proof-of-zero", action="store_true", help="evidence that nothing was consumed")
+    g.add_argument("--conservative-charge-bp", type=int, metavar="BP", help="explicit conservative charge")
+    p = add("migrate-policy", "idle migration to the configured policy (scope, window mapping, timezone changes)")
+    p.add_argument("--reason", required=True)
+    p.add_argument("--actor", default="operator")
+    p = add("estimates", "estimate catalog: report overruns, replay candidates, mark concurrent use")
+    es = p.add_subparsers(dest="estimates_command", required=True)
+    for name, help_ in (("report", "overruns and suggested raises/reductions (advisory)"),
+                        ("replay", "evaluate a candidate catalog without activating it"),
+                        ("mark-concurrent", "mark samples that overlapped manual use as untrustworthy")):
+        q = es.add_parser(name, help=help_)
+        _common(q, top=False)
+        if name == "report":
+            q.add_argument("--min-raise-overruns", type=int, default=2)
+            q.add_argument("--min-reduction-samples", type=int, default=10)
+        elif name == "replay":
+            q.add_argument("catalog", help="candidate catalog JSON")
+            q.add_argument("--samples", metavar="FILE", help="synthetic samples instead of recorded outcomes")
+        else:
+            q.add_argument("--since", required=True)
+            q.add_argument("--until", required=True)
+            q.add_argument("--reason", required=True)
+            q.add_argument("--actor", default="operator")
+    return parser
+
+
+COMMANDS: dict[str, Callable[[Env], int]] = {
+    "enqueue": cmd_enqueue, "status": cmd_status, "run": cmd_run, "pause": cmd_pause, "resume": cmd_resume,
+    "cancel": cmd_cancel, "reconcile": cmd_reconcile, "migrate-policy": cmd_migrate_policy, "estimates": cmd_estimates,
+}

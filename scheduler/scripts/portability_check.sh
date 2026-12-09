@@ -30,7 +30,7 @@ tar -C "$HERE" --exclude=.venv --exclude=__pycache__ --exclude=.pytest_cache --e
 
 echo "== 2. install (offline) or fall back to PYTHONPATH"
 MODE="pythonpath"
-CLI=("$PYTHON" -m allowance_scheduler.cli)
+CLI=("$PYTHON" -m allowance_scheduler.ops.cli)
 export PYTHONPATH="$CLEAN/src"
 if [ "${PORTABILITY_TRY_INSTALL:-1}" = "1" ]; then
   if "$PYTHON" -m venv "$WORK/venv" >/dev/null 2>&1 \
@@ -54,7 +54,7 @@ echo "   package location: $LOCATION"
 
 echo "== 3. fake-worker tests from $ELSEWHERE"
 PYTHONPATH="$CLEAN/src" PORTABILITY_INNER=1 "$PYTHON" -m pytest -q -p no:cacheprovider \
-  "$CLEAN/tests/test_phase2_worker.py" "$CLEAN/tests/test_phase4_acceptance.py"
+  "$CLEAN/tests/core/test_worker.py" "$CLEAN/tests/core/test_acceptance.py"
 
 echo "== 4. CLI smoke: two unrelated workloads, one simulated allowance"
 "$PYTHON" - "$INSTANCE" <<'PY'

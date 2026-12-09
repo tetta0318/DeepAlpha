@@ -22,7 +22,7 @@ python3 -m venv .venv
 .venv/bin/scheduler --help
 ```
 
-インストールしない場合は、`scheduler/src` を `PYTHONPATH` に置き、`python -m allowance_scheduler.cli` を実行する。`scripts/portability_check.sh` は清潔なコピーからこの方法で実行し、どちらの方式を使ったかを記録する。
+インストールしない場合は、`scheduler/src` を `PYTHONPATH` に置き、`python -m allowance_scheduler.ops.cli` を実行する。`scripts/portability_check.sh` は清潔なコピーからこの方法で実行し、どちらの方式を使ったかを記録する。
 
 対象は、ローカルファイルシステムを持つ単一の POSIX ホストである（SQLite の WAL と `flock` が動作すること）。受け入れの後は、運用者が選んだプロセス監視の下でワーカーをフォアグラウンドで動かす。監視側による再起動は可能だが、再起動は フェーズ2の復旧を通り、一時停止の状態を迂回しない。
 
@@ -54,7 +54,7 @@ python3 -m venv .venv
   "codex": {
     "command": "codex",
     "contract_status": "contract/status.json",
-    "identity_fingerprint": "<`python -m allowance_scheduler.live identity` の出力>"
+    "identity_fingerprint": "<`scheduler live identity` の出力>"
   },
   "workloads": ["document-synthesis", "deepalpha-dev"],
   "execution_profile": {"model": "gpt-6.1-terra", "effort": "low", "service_tier": "default"},
@@ -163,7 +163,7 @@ SIGKILL によって停止要求が残った場合：`run`（dry-run 以外）�
 
 ## シミュレーション（オフライン）
 
-`--fake-provider scenario.json`、または `"provider": "fake"` と `fake_scenario` は、同じワーカー、キュー、ストア、CLI の背後にテスト用の fake を接続する。出力にはすべて印が付く。人が読む出力は `*** SIMULATION ... ***` で始まり、JSON は `"simulation": true` を持つ。シミュレーションは Codex を起動せず、アカウントにも接続しない。シミュレーション専用のワークロードは `sim-notes` と `sim-report`（ペイロード `{"topic": str, "steps": int?}`、スライス `small` と `large`、タスクごとに `artifacts/<workload>/<task-id>/` へ成果物を1つ）である。シミュレーション上の時計と利用枠は `state/sim_state.json` に永続化されるため、別々の起動が1つのタイムラインを続ける。シナリオのキー（すべて任意）：`start`、`speed`、`turn_duration_s`、`usage_percent`、`usage_percent_by_workload`、`reflection_delay_s`、`windows`、`external_usage`、`resets`、`read_failures`、`turn_statuses`、`idle_short_window`、`short_window_s`（`src/allowance_scheduler/simulation.py` を参照）。`windows.short.idle: true` は、期限切れの短期枠（過去の `resetsAt`）から始める。`idle_short_window: true` のとき、短期枠は期限が切れたあと次の使用まで停止のままで、使用が起きるとその時刻から `short_window_s` 秒（既定 18000）の新しい枠が始まる。これで「アイドル → 起動 → 待機 → 末尾 → リセット → アイドル」の流れをオフラインで通せる。`usage_percent_by_workload` には `window-kickstart` も指定できる。
+`--fake-provider scenario.json`、または `"provider": "fake"` と `fake_scenario` は、同じワーカー、キュー、ストア、CLI の背後にテスト用の fake を接続する。出力にはすべて印が付く。人が読む出力は `*** SIMULATION ... ***` で始まり、JSON は `"simulation": true` を持つ。シミュレーションは Codex を起動せず、アカウントにも接続しない。シミュレーション専用のワークロードは `sim-notes` と `sim-report`（ペイロード `{"topic": str, "steps": int?}`、スライス `small` と `large`、タスクごとに `artifacts/<workload>/<task-id>/` へ成果物を1つ）である。シミュレーション上の時計と利用枠は `state/sim_state.json` に永続化されるため、別々の起動が1つのタイムラインを続ける。シナリオのキー（すべて任意）：`start`、`speed`、`turn_duration_s`、`usage_percent`、`usage_percent_by_workload`、`reflection_delay_s`、`windows`、`external_usage`、`resets`、`read_failures`、`turn_statuses`、`idle_short_window`、`short_window_s`（`src/allowance_scheduler/sim/scenario.py` と `sim/provider.py` を参照）。`windows.short.idle: true` は、期限切れの短期枠（過去の `resetsAt`）から始める。`idle_short_window: true` のとき、短期枠は期限が切れたあと次の使用まで停止のままで、使用が起きるとその時刻から `short_window_s` 秒（既定 18000）の新しい枠が始まる。これで「アイドル → 起動 → 待機 → 末尾 → リセット → アイドル」の流れをオフラインで通せる。`usage_percent_by_workload` には `window-kickstart` も指定できる。
 
 ```
 scheduler --config c.json enqueue task.json
@@ -179,10 +179,10 @@ scheduler --config c.json status --metrics --json
 P4.4 は、実際のアカウントを持つ運用者が行う。自動テストには含まれない。
 
 1. 前提：フェーズ0の実環境の証跡が記録されていること。使用する Codex のバイナリとアカウントが対象のものであること。課金されるプールと `ordinaryUsageAllowed` の挙動を理解していること。課金の前提（含まれる利用枠のみ、クレジットなし）をアカウントの所有者が確認していること。
-2. 識別子を固定する：`python -m allowance_scheduler.live identity --codex-command codex` を実行し、フィンガープリントを `codex.identity_fingerprint` に入れる。
+2. 識別子を固定する：`scheduler live identity --codex-command codex` を実行し（`--config` は不要）、フィンガープリントを `codex.identity_fingerprint` に入れる。
 3. ドライラン：`scheduler --config c.json run --dry-run --live-quota-read --json`。`gate` ブロックを読み、拒否理由をすべて理解する。
-4. 小さなタスクを1つ、オフラインで計画する：`python -m allowance_scheduler.live plan ...` が、実行で何を消費するかを示す（`live.py` の docstring を参照）。
-5. 監視付きターンを `python -m allowance_scheduler.live run ... --confirm-live --supervised-run` で実行する。`live.py` は監視付きの実行器であり、監視付きのターンでしか確立できない記録済み証跡の3つの理由だけを免除する。他のゲート理由は免除せず、`contract/status.json` も編集しない。実行を見守る。Ctrl-C を1回押すと、中断して精算する。
+4. 小さなタスクを1つ、オフラインで計画する：`scheduler --config c.json live plan --submission task.json` が、実行で何を消費するかを示す（`ops/cli/live.py` の docstring を参照）。
+5. 監視付きターンを `scheduler --config c.json live run --submission task.json --confirm-live --supervised-run [--max-turns N]` で実行する。`live run` は監視付きの実行器であり（設定ファイルの `settlement` とポリシーをそのまま使う。以前の `python -m allowance_scheduler.live` は廃止し、入口は `scheduler` コマンドだけである）、監視付きのターンでしか確立できない記録済み証跡の3つの理由だけを免除する。他のゲート理由は免除せず、`contract/status.json` も編集しない。実行を見守る。Ctrl-C を1回押すと、中断して精算する。
 6. 検証する：タスクの結果と成果物のダイジェスト、台帳の項目と精算の証跡（`scheduler status --all --json`）、再起動時の挙動（ワーカーを止めて起動し、再送がなく、未解決の試行について正しい判定が出ることを確認する）、その後の判定の理由（`status` が `current_evaluation` と最後の判定を示す）。
 7. 結果を受け入れの証跡として記録する。契約のステータスのフラグを設定できるのは、`contract/status.json` を所有するプロセスだけである。
 8. 無人運用：手順1〜7が通過した後にのみ、運用者の監視の下で `scheduler run` を動かす。最初は狭いカレンダー（`allowed_days`、`daily_cap_bp`）から始める。実行カレンダーを広げたり確保分を下げたりする前に、`status --metrics` と `estimates report` で、初期の実行における見積もりの超過、使われなかった余裕、精算の失敗を確認する。

@@ -7,7 +7,7 @@
 | 項目 | 値 | 状態 |
 | --- | --- | --- |
 | Codex バイナリ | `codex-cli 0.163.0` | `status.json` で固定 |
-| App Server スキーマのダイジェスト（sha256） | `89fe2000fd0efb67f607e6c5f619eea15e510fcace39ae247947b8343d3fff09`（318 ファイル、ダイジェストの方式は `probe.schema_digest`） | `codex app-server generate-json-schema` から算出、固定 |
+| App Server スキーマのダイジェスト（sha256） | `89fe2000fd0efb67f607e6c5f619eea15e510fcace39ae247947b8343d3fff09`（318 ファイル、ダイジェストの方式は `codex/runtime.py` の `schema_digest`） | `codex app-server generate-json-schema` から算出、固定 |
 | プラットフォーム | macOS arm64 | |
 | マッピング版（mapping revision） | `codex-0.163.0-r1`：`rateLimitsByLimitId` の limit id `codex`。`short` = 300 分、`weekly` = 10080 分 | 実環境で検証済み（読み取りのみ） |
 | 使用量の精度 | 整数パーセント（`usedPercent` は int32）、すなわち 100 bp | スキーマから導出 |
@@ -56,7 +56,7 @@
 
 ## 監視付きターン 2026-12-10（JST）
 
-`python -m allowance_scheduler.live run --supervised-run --confirm-live` で実行した。`document-synthesis` タスク1件、`whole-section` スライス、読み取り専用のサンドボックス、ネットワークなし。
+`scheduler live run --supervised-run --confirm-live`（当時は `python -m allowance_scheduler.live run`。現在は `scheduler live` に統合）で実行した。`document-synthesis` タスク1件、`whole-section` スライス、読み取り専用のサンドボックス、ネットワークなし。
 
 1. モデル `gpt-6.2-sol`（ローカルの `config.toml` の既定値）は、バックエンドに拒否された。HTTP 400 `model_not_found`、「not supported when using Codex with a ChatGPT account」。ターンは推論の前に失敗した。短期枠 57 % と週間枠 20 % は、7回の読み取りを通して変わらなかったため、ゼロの証明付きで試行を照合した。同じアカウントの `model/list` は、既定として `gpt-6.1-terra` を挙げている。プロファイルは、挙げられているモデルを指定しなければならない。
 2. 週間枠の `resetsAt` は、1つの枠期間内の読み取りの間で、1797092109 と 1797092110 の間を行き来した。枠期間 ID が完全一致だったため、精算は `epoch_changed` を報告した。枠期間の識別は、現在では最大 120 秒のリセットのずれを許容する（`interfaces.same_epoch`）。
@@ -68,7 +68,7 @@
 
 - アカウントの所有者が、ChatGPT の設定で、クレジットの自動チャージがオフで、クレジット残高が 0 であることを確認した。
 - 実環境の読み取りも一致している：`ordinaryUsageAllowed` が true、`credits.hasCredits` が false、`unlimited` が false。
-- アカウントはレート制限のリセットクレジットを持っている。それらは、明示的な `account/rateLimitResetCredit/consume` の呼び出しでのみ適用される。アダプタのメソッド許可リスト（`codex_executor.ALLOWED_METHODS`）はそれを送れず、`FORBIDDEN_PREFIXES` がそれをブロックする。
+- アカウントはレート制限のリセットクレジットを持っている。それらは、明示的な `account/rateLimitResetCredit/consume` の呼び出しでのみ適用される。アダプタのメソッド許可リスト（`codex/executor.py` の `ALLOWED_METHODS`）はそれを送れず、`FORBIDDEN_PREFIXES` がそれをブロックする。
 - プラン、課金、クレジットのいずれかが変わった後は、再検証する。再確認するまで、`included_only_verified` を false に戻す。
 
 ## probe の実行
@@ -76,8 +76,8 @@
 `scheduler/` から、パッケージを import できる状態（`PYTHONPATH=src` または editable インストール）で実行する。probe は読み取り専用で、`turn` サブコマンドはない。ターンの probe はフェーズ3で追加される。
 
 ```sh
-python -m allowance_scheduler.probe schema --codex-command codex --out <evidence-dir>
-python -m allowance_scheduler.probe read   --codex-command codex --out <evidence-dir> --count 5 --interval 60
+scheduler probe schema --codex-command codex --out <evidence-dir>
+scheduler probe read   --codex-command codex --out <evidence-dir> --count 5 --interval 60
 ```
 
 `--codex-command` と `--out` は必須で、環境から推測するものはない。`read` は `codex app-server --listen stdio://` を起動し、`account/read` を1回、`account/rateLimits/read` を N 回呼び、開始前にこの計画を表示する。証跡には、許可リストにあるフィールドだけを残す（受信のタイミング、バケット ID、期間、リセット、精度、クレジットの真偽値、通常利用のフラグ、到達した種別、分類されたエラー、識別フィンガープリントの先頭12文字）。メールアドレス、アカウント ID とワークスペース ID、パス、残高、トークンは書き込まない。共有する前に、ファイルを確認すること。

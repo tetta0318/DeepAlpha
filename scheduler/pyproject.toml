@@ -11,9 +11,10 @@ dependencies = []
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+dev = ["pytest>=8", "mypy>=1.10"]
 
 [project.scripts]
-scheduler = "allowance_scheduler.cli:main"
+scheduler = "allowance_scheduler.ops.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
