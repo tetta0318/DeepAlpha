@@ -20,6 +20,7 @@ from decimal import Decimal
 from typing import Any, Iterable, Iterator, Mapping
 
 from .interfaces import (
+    same_epoch,
     QuotaObservation,
     QuotaReadFailure,
     QuotaReadResult,
@@ -339,7 +340,27 @@ _V2: tuple[str, ...] = (
     " quota_mapping, execution_profile)",
 )
 
-MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = ((1, _V1), (2, _V2))
+# Time-window policy (additive): durable kickstart state, so a restart never kickstarts twice.
+_V3: tuple[str, ...] = (
+    """CREATE TABLE kickstart_state (
+        scope_id TEXT PRIMARY KEY,
+        fired INTEGER NOT NULL,
+        attempt_id TEXT,
+        idle_key TEXT,
+        fired_at TEXT,
+        cleared_at TEXT,
+        kickstarts INTEGER NOT NULL DEFAULT 0
+    )""",
+)
+
+# Kickstart retry accounting (additive): consecutive attempts, finish time and the run period they belong to.
+_V4: tuple[str, ...] = (
+    "ALTER TABLE kickstart_state ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE kickstart_state ADD COLUMN finished_at TEXT",
+    "ALTER TABLE kickstart_state ADD COLUMN period TEXT",
+)
+
+MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = ((1, _V1), (2, _V2), (3, _V3), (4, _V4))
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
@@ -529,6 +550,53 @@ class Store:
             " operation, reason, evidence_json) VALUES (?,?,?,?,?,?,?,?)",
             (scope_id, iso(now), actor, attempt_id, policy_revision, operation, reason, dumps(evidence or {})),
         )
+
+    # --- kickstart state
+    def kickstart_fired(self, scope_id: str) -> bool:
+        row = self.one("SELECT fired FROM kickstart_state WHERE scope_id=?", (scope_id,))
+        return bool(row and row.fired)
+
+    def kickstart_row(self, scope_id: str) -> Rec | None:
+        return self.one("SELECT * FROM kickstart_state WHERE scope_id=?", (scope_id,))
+
+    def mark_kickstart_fired(self, c: sqlite3.Connection, scope_id: str, now: datetime, attempt_id: str,
+                             idle_key: str | None, period: str | None = None) -> None:
+        """Record, inside the dispatch-intent transaction, that a kickstart may now be on its way.
+
+        Counts the attempt; a different run period (weekly epoch) starts the count again.
+        """
+        row = c.execute("SELECT attempts, period FROM kickstart_state WHERE scope_id=?", (scope_id,)).fetchone()
+        prior = 0
+        if row is not None and (row["period"] == period or same_epoch(row["period"], period)):
+            prior = int(row["attempts"])
+        c.execute(
+            "INSERT INTO kickstart_state (scope_id, fired, attempt_id, idle_key, fired_at, kickstarts, attempts,"
+            " finished_at, period) VALUES (?,1,?,?,?,1,?,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET fired=1,"
+            " attempt_id=excluded.attempt_id, idle_key=excluded.idle_key, fired_at=excluded.fired_at,"
+            " kickstarts=kickstarts+1, attempts=excluded.attempts, finished_at=NULL, period=excluded.period",
+            (scope_id, attempt_id, idle_key, iso(now), prior + 1, period))
+
+    def finish_kickstart(self, scope_id: str, attempt_id: str, now: datetime) -> None:
+        """The kickstart attempt resolved: the retry timer starts."""
+        with self.tx() as c:
+            c.execute("UPDATE kickstart_state SET finished_at=? WHERE scope_id=? AND attempt_id=? AND fired=1",
+                      (iso(now), scope_id, attempt_id))
+
+    def release_kickstart(self, scope_id: str, attempt_id: str, now: datetime) -> None:
+        """The attempt ended without a turn starting (definite non-dispatch): allow another kickstart now."""
+        with self.tx() as c:
+            c.execute("UPDATE kickstart_state SET fired=0, cleared_at=? WHERE scope_id=? AND attempt_id=? AND fired=1",
+                      (iso(now), scope_id, attempt_id))
+
+    def clear_kickstart(self, scope_id: str, now: datetime) -> bool:
+        """An ACTIVE short window was observed: forget the mark and the consecutive-attempt count."""
+        row = self.kickstart_row(scope_id)
+        if row is None or not (row.fired or row.attempts):
+            return False
+        with self.tx() as c:
+            c.execute("UPDATE kickstart_state SET fired=0, attempts=0, finished_at=NULL, cleared_at=? WHERE scope_id=?",
+                      (iso(now), scope_id))
+        return True
 
     # --- ledger / attempts
     def ledger_totals(self, scope_id: str, claim_day: date) -> tuple[int, int]:

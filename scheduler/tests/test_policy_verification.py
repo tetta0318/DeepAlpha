@@ -12,6 +12,7 @@ from allowance_scheduler.interfaces import (
     WindowReading,
     percent_to_bp_ceil,
 )
+from legacy_profile import legacy_deepalpha_profile
 from allowance_scheduler.policy import (
     Action,
     DurableState,
@@ -48,7 +49,7 @@ def task(tid, prio, *slices, waited_since=THU_NOON_JST - timedelta(minutes=1), *
     return TaskCandidate(tid, prio, waited_since, specs, **kw)
 
 
-CFG = deepalpha_profile()
+CFG = legacy_deepalpha_profile()
 
 
 def test_doc_worked_example():

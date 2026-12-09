@@ -15,6 +15,11 @@ Reason codes are the strings produced by the policy (`policy.Reason`), the live 
 | unverified_setup | contract / included-only / identity prerequisites are not satisfied |
 | unresolved_attempt | an attempt is outstanding and needs time or `reconcile` |
 | never_fits | a slice can never fit the configured reserves/cap |
+| outside_run_period | the weekly window's reset is further away than `run_before_weekly_reset_hours` |
+| before_short_tail | the short window's reset is further away than `short_tail_minutes` |
+| kickstart | the dispatch starts an idle short window (one small turn) |
+| kickstart_pending | a kickstart was sent; waiting for the short window to turn ACTIVE (or for the retry time) |
+| kickstart_exhausted | `kickstart_max_attempts` kickstarts without an ACTIVE short window; waits for one or a new run period |
 """
 
 from __future__ import annotations
@@ -32,6 +37,11 @@ CATEGORIES = {
     "daily_cap": "daily_cap",
     "never_fits": "never_fits",
     "attempt_outstanding": "unresolved_attempt",
+    "outside_run_period": "outside_run_period",
+    "before_short_tail": "before_short_tail",
+    "kickstart": "kickstart",
+    "kickstart_pending": "kickstart_pending",
+    "kickstart_exhausted": "kickstart_exhausted",
     "dispatchable": "dispatchable",
     "provider_retry_deadline": "provider_retry",
     # readings

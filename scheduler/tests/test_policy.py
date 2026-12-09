@@ -16,6 +16,7 @@ from allowance_scheduler.interfaces import (
     WindowState,
     percent_to_bp_ceil,
 )
+from legacy_profile import legacy_deepalpha_profile
 from allowance_scheduler.policy import (
     Action,
     DurableState,
@@ -77,7 +78,7 @@ def task(tid, *slices, prio=50, since=THU_NOON - timedelta(minutes=5), **kw):
     return TaskCandidate(tid, prio, since, slices or (sl(),), **kw)
 
 
-CFG = deepalpha_profile()
+CFG = legacy_deepalpha_profile()
 ST = DurableState()
 MONO = 1000.0
 
@@ -91,8 +92,13 @@ def run(cands, o=None, *, cfg=CFG, st=ST, now=THU_NOON, mono=MONO, **kw):
 
 def test_profiles():
     d = deepalpha_profile()
-    assert d.timezone == "Asia/Tokyo" and d.allowed_days == {3, 4, 5, 6}
-    assert d.reserves_bp == {"short": 1000, "weekly": 2000} and d.daily_cap_bp == 2000
+    assert d.timezone == "Asia/Tokyo" and d.allowed_days == set(range(7))
+    assert d.reserves_bp == {"short": 1000, "weekly": 1000} and d.daily_cap_bp is None
+    assert (d.run_before_weekly_reset_hours, d.short_tail_minutes, d.short_reset_margin_s) == (72, 60, 60)
+    assert d.kickstart is True and d.kickstart_max_short_bp == 300
+    legacy = legacy_deepalpha_profile()
+    assert legacy.allowed_days == {3, 4, 5, 6} and legacy.reserves_bp == {"short": 1000, "weekly": 2000}
+    assert legacy.daily_cap_bp == 2000 and legacy.run_before_weekly_reset_hours is None and not legacy.kickstart
     assert (d.snapshot_max_age_s, d.idle_poll_s, d.active_monitor_interval_s) == (15, 5, 15)
     assert (d.max_capacity_recheck_s, d.backoff_base_s, d.backoff_cap_s) == (300, 5, 300)
     a = all_days_profile("Europe/London", {"short": 500, "weekly": 500})

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any, Mapping, Sequence
 
 from .interfaces import Clock, Workload
-from .policy import DurableState, PolicyConfig, SliceSpec, TaskCandidate, local_day
+from .policy import KICKSTART_PROJECT, DurableState, PolicyConfig, SliceSpec, TaskCandidate, local_day
 from .store import (
     PREPARED,
     TERMINAL_TASK_STATES,
@@ -251,7 +251,8 @@ class TaskQueue:
     # ----------------------------------------------------------- snapshots
     def candidates(self, scope_id: str) -> list[TaskCandidate]:
         out: list[TaskCandidate] = []
-        for row in self.store.all("SELECT * FROM task WHERE scope_id=? AND state='queued' ORDER BY task_id", (scope_id,)):
+        for row in self.store.all("SELECT * FROM task WHERE scope_id=? AND state='queued' AND project_id<>? ORDER BY task_id",
+                (scope_id, KICKSTART_PROJECT)):
             t = decode_task(row)
             deps = self.prerequisites(t.task_id)
             gate = max(parse_dt(t.runnable_at), parse_dt(t.retry_at) or parse_dt(t.runnable_at))
@@ -273,6 +274,7 @@ class TaskQueue:
         day = local_day(config, now)
         charged, reserved = self.store.ledger_totals(scope_id, day)
         outstanding = self.store.outstanding_attempt(scope_id)
+        kick = self.store.kickstart_row(scope_id)
         return DurableState(
             stopped=bool(scope.stopped),
             paused=bool(scope.paused),
@@ -283,6 +285,10 @@ class TaskQueue:
             reserved_bp=reserved,
             ledger_day=day,
             consecutive_read_failures=int(scope.consecutive_read_failures),
+            kickstart_fired=bool(kick and kick.fired),
+            kickstart_attempts=int(kick.attempts) if kick else 0,
+            kickstart_finished_at=parse_dt(kick.finished_at) if kick else None,
+            kickstart_period=kick.period if kick else None,
         )
 
     # ------------------------------------------------------------ controls

@@ -37,6 +37,7 @@ from . import __version__
 from .appserver import AppServerClient, AppServerError, SubprocessTransport
 from .codex_executor import CodexExecutor, GuardedClient, check_live_gate
 from .codex_quota import AccountIdentity, CodexQuotaReader, QuotaMapping, check_identity
+from .config import WINDOW_POLICY_ENV, _env_value
 from .contract import (
     INCLUDED_ONLY_UNVERIFIED,
     PROFILE_UNVERIFIED,
@@ -84,6 +85,17 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--reserve-short-bp", type=int, default=1000)
         p.add_argument("--reserve-weekly-bp", type=int, default=1000)
         p.add_argument("--daily-cap-bp", type=int, default=None)
+        p.add_argument("--run-before-weekly-reset-hours", type=float, default=None,
+                       help="dispatch only within this many hours before the weekly reset (default: no limit)")
+        p.add_argument("--short-tail-minutes", type=float, default=None,
+                       help="dispatch only within this many minutes before the short reset (default: no limit)")
+        p.add_argument("--short-reset-margin-s", type=float, default=None,
+                       help="interrupt turns this long before the short reset (default 60)")
+        p.add_argument("--kickstart", choices=("true", "false"), default=None,
+                       help="start an idle short window with one small turn (default false)")
+        p.add_argument("--kickstart-max-short-bp", type=int, default=None, help="largest short estimate to kickstart with (300)")
+        p.add_argument("--kickstart-retry-after-s", type=float, default=None, help="re-kickstart after this long (900)")
+        p.add_argument("--kickstart-max-attempts", type=int, default=None, help="consecutive kickstarts allowed (3)")
         p.add_argument("--max-turns", type=int, default=1, help="started-turn cap for the task (default 1)")
         p.add_argument("--out", default=None, help="write the run summary JSON here")
         if name == "run":
@@ -113,7 +125,17 @@ def _policy(args: argparse.Namespace) -> PolicyConfig:
     cfg = all_days_profile(args.timezone, {"short": args.reserve_short_bp, "weekly": args.reserve_weekly_bp},
                            revision="live-supervised-1", scope_id=SCOPE, mapping_revision=MAPPING.revision,
                            weekly_window_key="weekly")
-    return replace(cfg, daily_cap_bp=args.daily_cap_bp) if args.daily_cap_bp is not None else cfg
+    values: dict[str, Any] = {}
+    if args.daily_cap_bp is not None:
+        values["daily_cap_bp"] = args.daily_cap_bp
+    for key in WINDOW_POLICY_ENV:  # command-line value first, the SCHED_* environment overrides it
+        given = getattr(args, key, None)
+        if given is not None:
+            values[key] = (given == "true") if key == "kickstart" else given
+        raw = os.environ.get(WINDOW_POLICY_ENV[key])
+        if raw is not None:
+            values[key] = _env_value(key, raw)
+    return replace(cfg, **values) if values else cfg
 
 
 def _load_submission(path: str, registry: WorkloadRegistry):
@@ -209,6 +231,7 @@ def cmd_run(args, *, transport_factory: TransportFactory | None = None, clock: C
     try:
         request = _load_submission(args.submission, registry)
         status = load_status(args.contract)
+        policy = _policy(args)  # validated before Codex starts (invalid settings or SCHED_* values refuse)
     except (SubmissionError, ContractError, OSError, ValueError) as exc:
         print(f"run: refused before starting Codex: {exc}", file=sys.stderr)
         return 2
@@ -249,7 +272,7 @@ def cmd_run(args, *, transport_factory: TransportFactory | None = None, clock: C
         store = Store(db)
         queue = TaskQueue(store, clock)
         executor = CodexExecutor(client, executor_policy_for(registry), clock=clock, dispatch_guard=guard)
-        worker = Worker(store, SCOPE, _policy(args), reader, executor, registry.as_mapping(), clock,
+        worker = Worker(store, SCOPE, policy, reader, executor, registry.as_mapping(), clock,
                         settlement=SettlementConfig(), rng=random.Random(), worker_config=worker_config_for(registry))
         task = queue.enqueue(request, workloads=registry.as_mapping())
         stopper = Store(db)  # separate connection for the signal handler

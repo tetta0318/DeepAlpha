@@ -165,11 +165,13 @@ def save_handle(store: Store, now: datetime, attempt_id: str, handle: ExecutorHa
 def commit_dispatch_intent(
     store: Store, now: datetime, attempt_id: str, *, baseline_observation_id: str, config: PolicyConfig,
     turn_deadline: datetime, dispatch_deadline: datetime,
+    on_commit: Callable[[sqlite3.Connection], None] | None = None,
 ) -> tuple[str, ...]:
     """Commit `dispatching` before any write that can start model work.
 
     Returns () on success. If a control, calendar, policy or task condition no longer holds
     the attempt is released in the same transaction (definitely unsent) and the reasons are returned.
+    `on_commit` runs inside the same transaction once the intent is accepted (kickstart bookkeeping).
     """
     with store.tx() as c:
         att = Rec(c.execute("SELECT * FROM attempt WHERE attempt_id=?", (attempt_id,)).fetchone())
@@ -202,6 +204,8 @@ def commit_dispatch_intent(
             "turn_deadline": iso(turn_deadline), "updated_at": iso(now)})
         c.execute("UPDATE task SET started_turns=started_turns+1, eligible_wait_s=0, eligible_since=NULL,"
                   " waiting_since=?, updated_at=? WHERE task_id=?", (iso(now), iso(now), att.task_id))
+        if on_commit is not None:
+            on_commit(c)
         return ()
 
 

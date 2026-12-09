@@ -13,7 +13,12 @@ invocations (and restarts) continue one timeline. A scenario is a JSON object (a
     usage_percent         percent of every window one turn consumes (default 1)
     usage_percent_by_workload   {"sim-notes": 2, ...} overrides per workload kind
     reflection_delay_s    delay before a finished turn's usage becomes visible (default 0)
-    windows               {"short": {"used_percent": 0, "resets_in_s": 10800}, "weekly": {...}}
+    idle_short_window     true: when the short window expires it stays idle (the reading keeps the expired
+                          resetsAt) until the next usage, which opens a new window of short_window_s
+                          seconds (default false: the reading is simply never renewed)
+    short_window_s        length of a window opened after idle (default 18000)
+    windows               {"short": {"used_percent": 0, "resets_in_s": 10800}, "weekly": {...}}; "idle": true
+                          starts a window already expired (the reading carries a past resetsAt)
     external_usage        [{"at_s": 100, "percent": 40, "windows": ["short"]}]  (manual use)
     resets                [{"at_s": 600, "window": "short", "used_percent": 0, "resets_in_s": 18000}]
     read_failures         [{"from_s": 0, "until_s": 60, "kind": "invalid_value"}]
@@ -80,7 +85,7 @@ def _num(v: Any, where: str, *, minimum: float = 0.0) -> float:
 def parse_scenario(data: Any) -> dict[str, Any]:
     d = _keys(data, "scenario", {"start", "speed", "turn_duration_s", "usage_percent", "usage_percent_by_workload",
                                  "reflection_delay_s", "windows", "external_usage", "resets", "read_failures",
-                                 "turn_statuses"})
+                                 "turn_statuses", "idle_short_window", "short_window_s"})
     out: dict[str, Any] = {"start": SIM_START, "speed": 600.0, "turn_duration_s": 30.0, "usage_percent": 1.0,
                            "usage_percent_by_workload": {}, "reflection_delay_s": 0.0,
                            "windows": {"short": {"used_percent": 0, "resets_in_s": 10800},
@@ -98,16 +103,24 @@ def parse_scenario(data: Any) -> dict[str, Any]:
     out["turn_duration_s"] = _num(d.get("turn_duration_s", 30.0), "turn_duration_s", minimum=0.001)
     out["usage_percent"] = _num(d.get("usage_percent", 1), "usage_percent")
     out["reflection_delay_s"] = _num(d.get("reflection_delay_s", 0), "reflection_delay_s")
+    idle = d.get("idle_short_window", False)
+    if not isinstance(idle, bool):
+        raise ScenarioError("idle_short_window must be a boolean")
+    out["idle_short_window"] = idle
+    out["short_window_s"] = _num(d.get("short_window_s", 18000), "short_window_s", minimum=1)
     out["usage_percent_by_workload"] = {
         k: _num(v, f"usage_percent_by_workload.{k}")
-        for k, v in _keys(d.get("usage_percent_by_workload", {}), "usage_percent_by_workload", set(SIM_KINDS)).items()}
+        for k, v in _keys(d.get("usage_percent_by_workload", {}), "usage_percent_by_workload", set(_USAGE_KINDS)).items()}
     wins = _keys(d.get("windows", out["windows"]), "windows", {"short", "weekly"})
     out["windows"] = {}
     for k in ("short", "weekly"):
-        w = _keys(wins.get(k, {}), f"windows.{k}", {"used_percent", "resets_in_s"})
+        w = _keys(wins.get(k, {}), f"windows.{k}", {"used_percent", "resets_in_s", "idle"})
         default = {"short": 10800, "weekly": 432000}[k]
+        if not isinstance(w.get("idle", False), bool):
+            raise ScenarioError(f"windows.{k}.idle must be a boolean")
+        resets_in = -60.0 if w.get("idle") else _num(w.get("resets_in_s", default), f"windows.{k}.resets_in_s", minimum=1)
         out["windows"][k] = {"used_percent": _num(w.get("used_percent", 0), f"windows.{k}.used_percent"),
-                             "resets_in_s": _num(w.get("resets_in_s", default), f"windows.{k}.resets_in_s", minimum=1)}
+                             "resets_in_s": resets_in}
     out["external_usage"] = []
     for i, e in enumerate(d.get("external_usage", [])):
         e = _keys(e, f"external_usage[{i}]", {"at_s", "percent", "windows"})
@@ -160,6 +173,7 @@ def load_scenario(path: str | None) -> dict[str, Any]:
 # ----------------------------------------------------------------- workloads
 
 SIM_KINDS = ("sim-notes", "sim-report")
+_USAGE_KINDS = SIM_KINDS + ("window-kickstart",)  # kinds whose per-turn usage a scenario may set
 SIM_INPUT_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False, "required": ["topic"],
     "properties": {"topic": {"type": "string", "minLength": 1, "maxLength": 200},
@@ -262,8 +276,28 @@ class ScenarioQuotaReader(FakeQuotaReader):
             self.epoch_tag[key] = f"e{self.epoch_n[key]}"
             self.resets[key] = at + timedelta(seconds=r["resets_in_s"])
 
+    def _open_idle_short_window(self) -> None:
+        """Idle model: usage after the short reset opens a fresh window starting at that usage."""
+        if not self.scenario["idle_short_window"]:
+            return
+        for hook in self.pre_read:  # finished turns' usage must be visible before deciding whether a window opened
+            hook()
+        now = self.clock.now()
+        if now < self.resets["short"]:
+            return
+        later = sorted(at for at, k, _ in self.events if k == "short" and self.resets["short"] < at <= now)
+        if not later:
+            return  # still idle: the reading keeps the expired reset (and the old usage)
+        old = self.resets["short"]
+        self.events = [e for e in self.events if not (e[1] == "short" and e[0] <= old)]
+        self.base["short"] = Decimal(0)
+        self.epoch_n["short"] += 1
+        self.epoch_tag["short"] = f"e{self.epoch_n['short']}"
+        self.resets["short"] = later[0] + timedelta(seconds=self.scenario["short_window_s"])
+
     def read(self, scope_id: str, mapping_revision: str) -> QuotaReadResult:
         self._apply_resets()
+        self._open_idle_short_window()
         rel = self._rel()
         for f in self.scenario["read_failures"]:
             if f["from_s"] <= rel < f["until_s"]:

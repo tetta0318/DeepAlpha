@@ -381,6 +381,8 @@ def result_evidence(envelope: Mapping[str, Any], extra: Mapping[str, Any]) -> di
 class ProfiledWorkload:
     """Base class: validation and context building bound to a `WorkloadProfile`."""
 
+    internal = False  # True: created only by the scheduler itself, never accepted from a submission
+
     def __init__(self, profile: WorkloadProfile) -> None:
         self.profile = profile
         self.kind = profile.kind
@@ -518,7 +520,7 @@ def parse_task_submission(submission: Any, registry: WorkloadRegistry, *, scope_
             or not isinstance(workload["version"], int):
         raise SubmissionError("workload must be {kind, version}")
     impl = registry.get(workload["kind"], workload["version"])
-    if impl is None:
+    if impl is None or getattr(impl, "internal", False):  # internal workloads look unregistered to users
         raise SubmissionError(f"workload {workload['kind']!r} v{workload['version']} is not registered")
     priority = submission.get("priority", 0)
     if isinstance(priority, bool) or not isinstance(priority, int) or not 0 <= priority <= 99:

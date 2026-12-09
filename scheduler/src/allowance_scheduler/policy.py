@@ -17,8 +17,9 @@ from __future__ import annotations
 
 import enum
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time as dtime, timedelta, timezone
+from decimal import Decimal
 from typing import Mapping, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -36,6 +37,11 @@ from .interfaces import (
 
 _UTC = timezone.utc
 _MIN_GAP = timedelta(seconds=1)  # safety clamp: next check is always > now
+SHORT_KEY = "short"  # the short governing window (tail and kickstart rules apply to it)
+KICKSTART_KIND = "window-kickstart"  # built-in minimal workload (internal-only)
+KICKSTART_PROJECT = "_scheduler"  # reserved project id of internally enqueued tasks
+KICKSTART_SLICE_NAME = "kickstart"
+_KICKSTART_ESTIMATES = {"short": 50, "weekly": 20}  # small fixed estimates (bp) of the built-in turn
 _DAY_NAMES = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 # ------------------------------------------------------------------- config
@@ -78,6 +84,14 @@ class PolicyConfig:
     max_capacity_recheck_s: float = 300.0
     backoff_base_s: float = 5.0
     backoff_cap_s: float = 300.0
+    # time-window constraints (docs/01-quota-policy.md); the defaults leave every one of them off
+    run_before_weekly_reset_hours: float | None = None  # dispatch only this close to the weekly reset
+    short_tail_minutes: float | None = None  # dispatch only this close to the short window's reset
+    short_reset_margin_s: float = 60.0  # turns are interrupted this long before the short reset
+    kickstart: bool = False  # start an idle short window with one small turn
+    kickstart_max_short_bp: int = 300
+    kickstart_retry_after_s: float = 900.0  # re-kickstart this long after an attempt ended with the window still idle
+    kickstart_max_attempts: int = 3  # consecutive kickstarts without an ACTIVE short window
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "allowed_days", frozenset(_day_number(d) for d in self.allowed_days))
@@ -130,6 +144,32 @@ class PolicyConfig:
             raise ValueError("backoff cap must be >= base")
         if not self.scope_id or not self.mapping_revision:
             raise ValueError("scope_id and mapping_revision must be non-empty")
+        hours = self.run_before_weekly_reset_hours
+        if hours is not None:
+            _positive_finite("run_before_weekly_reset_hours", hours)
+            if self.weekly_window_key is None or self.weekly_window_key not in self.reserves_bp:
+                raise ValueError("run_before_weekly_reset_hours requires a mapped weekly window")
+        minutes = self.short_tail_minutes
+        if minutes is not None:
+            _positive_finite("short_tail_minutes", minutes)
+            if not 1 <= minutes <= 300:
+                raise ValueError("short_tail_minutes must be within [1, 300]")
+        margin = self.short_reset_margin_s
+        if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not math.isfinite(margin) or margin < 0:
+            raise ValueError("short_reset_margin_s must be a finite number >= 0")
+        if not isinstance(self.kickstart, bool):
+            raise ValueError("kickstart must be a boolean")
+        kmax = self.kickstart_max_short_bp
+        if isinstance(kmax, bool) or not isinstance(kmax, int) or kmax <= 0:
+            raise ValueError("kickstart_max_short_bp must be a positive integer")
+        retry = self.kickstart_retry_after_s
+        if isinstance(retry, bool) or not isinstance(retry, (int, float)) or not math.isfinite(retry) or retry < 0:
+            raise ValueError("kickstart_retry_after_s must be a finite number >= 0")
+        attempts = self.kickstart_max_attempts
+        if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts <= 0:
+            raise ValueError("kickstart_max_attempts must be a positive integer")
+        if (self.kickstart or minutes is not None) and SHORT_KEY not in self.reserves_bp:
+            raise ValueError("short_tail_minutes and kickstart require a governing 'short' window")
 
 
 def deepalpha_profile(
@@ -138,12 +178,19 @@ def deepalpha_profile(
     return PolicyConfig(
         revision=revision,
         timezone="Asia/Tokyo",
-        allowed_days=frozenset({3, 4, 5, 6}),  # Thu-Sun
-        reserves_bp={"short": 1000, "weekly": 2000},
-        daily_cap_bp=2000,
+        allowed_days=frozenset(range(7)),
+        reserves_bp={"short": 1000, "weekly": 1000},
+        daily_cap_bp=None,
         weekly_window_key="weekly",
         scope_id=scope_id,
         mapping_revision=mapping_revision,
+        run_before_weekly_reset_hours=72,
+        short_tail_minutes=60,
+        short_reset_margin_s=60,
+        kickstart=True,
+        kickstart_max_short_bp=300,
+        kickstart_retry_after_s=900,
+        kickstart_max_attempts=3,
     )
 
 
@@ -226,6 +273,10 @@ class DurableState:
     reserved_bp: int = 0  # unsettled reservations for the claim day (includes an attempt's own)
     ledger_day: date | None = None  # local day the ledger totals belong to, when known
     consecutive_read_failures: int = 0  # drives backoff for failures / unchanged due resets
+    kickstart_fired: bool = False  # a kickstart was sent and no ACTIVE short window has been observed since
+    kickstart_attempts: int = 0  # consecutive kickstarts without an observed ACTIVE short window
+    kickstart_finished_at: datetime | None = None  # when the last kickstart attempt resolved (None: not yet)
+    kickstart_period: str | None = None  # weekly epoch id the attempt count belongs to (a new epoch resets it)
 
     def __post_init__(self) -> None:
         if self.provider_retry_until is not None:
@@ -270,6 +321,11 @@ class Reason(str, enum.Enum):
     DISPATCHABLE = "dispatchable"
     POLICY_REVISION_CHANGED = "policy_revision_changed"
     DAY_CHANGED = "day_changed"
+    OUTSIDE_RUN_PERIOD = "outside_run_period"
+    BEFORE_SHORT_TAIL = "before_short_tail"
+    KICKSTART = "kickstart"  # decision reason when the dispatch is a window kickstart
+    KICKSTART_PENDING = "kickstart_pending"  # a kickstart was sent; waiting for the short window to turn ACTIVE
+    KICKSTART_EXHAUSTED = "kickstart_exhausted"  # kickstart_max_attempts reached without an ACTIVE short window
 
 
 @dataclass(frozen=True)
@@ -286,6 +342,7 @@ class Decision:
     task_blocks: Mapping[str, tuple[Reason, ...]] = field(default_factory=dict)
     never_fit_task_ids: tuple[str, ...] = ()
     local_day: date | None = None
+    kickstart: bool = False  # the dispatch starts an idle short window; task_id None = the built-in turn
 
 
 # ---------------------------------------------------------------- calendar
@@ -340,8 +397,50 @@ class _ObsCheck:
     action: Action | None  # None: usable for admission
 
 
-def _check_observation(config: PolicyConfig, obs: QuotaObservation, now_utc: datetime, now_mono: float) -> _ObsCheck:
-    """Step 2 checks. `action` is the strongest consequence among the reasons."""
+def short_idle(reading: WindowReading | None, obs: QuotaObservation) -> bool:
+    """Initial idle rule (docs/01-quota-policy.md): the short reset precedes the observation's receive time.
+
+    A reading the provider already reports as IDLE counts too. Not probe-verified, so it is used only for
+    the kickstart decision (never for headroom) and to skip monitoring of an expired short reading.
+    """
+    if reading is None:
+        return False
+    if reading.state is WindowState.IDLE:
+        return True
+    return reading.resets_at is not None and reading.resets_at < obs.received_at
+
+
+def kickstart_slice(config: PolicyConfig) -> SliceSpec:
+    """The built-in `window-kickstart` slice: small fixed estimates for every governing window."""
+    return SliceSpec(KICKSTART_SLICE_NAME, {k: _KICKSTART_ESTIMATES.get(k, 50) for k in config.window_keys})
+
+
+def turn_deadline_cap(config: PolicyConfig, observation: QuotaObservation) -> datetime | None:
+    """Latest instant a turn admitted on `observation` may run: short reset minus the margin.
+
+    Only while the tail rule is active (configured, short window ACTIVE with a future reset). The host
+    takes the earlier of this and the normal turn deadline; it may lie before `now` (dispatch still allowed).
+    """
+    if config.short_tail_minutes is None:
+        return None
+    short = observation.windows.get(SHORT_KEY)
+    if short is None or short.state is not WindowState.ACTIVE or short.resets_at is None or short_idle(short, observation):
+        return None
+    return short.resets_at - timedelta(seconds=config.short_reset_margin_s)
+
+
+def run_period_start(config: PolicyConfig, weekly_resets_at: datetime) -> datetime:
+    assert config.run_before_weekly_reset_hours is not None
+    return weekly_resets_at - timedelta(hours=config.run_before_weekly_reset_hours)
+
+
+def _check_observation(config: PolicyConfig, obs: QuotaObservation, now_utc: datetime, now_mono: float, *,
+                       allow_short_idle: bool = False) -> _ObsCheck:
+    """Step 2 checks. `action` is the strongest consequence among the reasons.
+
+    `allow_short_idle`: an idle short reading (see `short_idle`) is not a RESET_DUE / IDLE_UNVERIFIED problem;
+    the kickstart path handles it.
+    """
     reasons: list[Reason] = []
     action: Action | None = None
 
@@ -371,6 +470,8 @@ def _check_observation(config: PolicyConfig, obs: QuotaObservation, now_utc: dat
     for key in config.window_keys:
         reading = obs.windows.get(key)
         if reading is None:
+            continue
+        if allow_short_idle and key == SHORT_KEY and short_idle(reading, obs):
             continue
         if reading.state is WindowState.ACTIVE and reading.resets_at is not None and reading.resets_at <= now_utc:
             add(Reason.RESET_DUE, Action.REFRESH_QUOTA)
@@ -552,15 +653,35 @@ def decide(
         return out(action, [reason], [], backoff_s, lower=observation.retry_at, never_fit_task_ids=never)
 
     # ---- step 2: observation validity
-    check = _check_observation(config, observation, now_utc, now_mono)
+    check = _check_observation(config, observation, now_utc, now_mono, allow_short_idle=config.kickstart)
     if check.action is not None:
         fallback = config.idle_poll_s if check.action is Action.READ_QUOTA else backoff_s
         return out(check.action, check.reasons, [], fallback,
                    observation_id=observation.observation_id, never_fit_task_ids=never)
 
-    # ---- steps 3-4: headroom, ranking, scan
+    # ---- time-window constraints: run period (weekly tail), then short-window tail / kickstart
+    if config.run_before_weekly_reset_hours is not None:
+        weekly = observation.windows[config.weekly_window_key]
+        if weekly.resets_at is None:  # an IDLE weekly reading carries no reset time: the period is unknown
+            return out(Action.WAIT, [Reason.INVALID_OBSERVATION], [], backoff_s,
+                       observation_id=observation.observation_id, never_fit_task_ids=never)
+        start = run_period_start(config, weekly.resets_at)
+        if now_utc < start:
+            return out(Action.WAIT, [Reason.OUTSIDE_RUN_PERIOD], [start], config.idle_poll_s,
+                       observation_id=observation.observation_id, never_fit_task_ids=never)
+    short = observation.windows.get(SHORT_KEY)
     daily = _daily_headroom(config, state)
     ranked = sorted(live, key=lambda c: (-effective_priority(c, now_utc), c.waiting_since, c.task_id))
+    if config.kickstart and short_idle(short, observation):
+        return _decide_kickstart(config, state, ranked, observation, short, daily, now_utc, day, never, out)
+    if config.short_tail_minutes is not None and short is not None and short.state is WindowState.ACTIVE \
+            and short.resets_at is not None:
+        tail_start = short.resets_at - timedelta(minutes=config.short_tail_minutes)
+        if now_utc < tail_start:
+            return out(Action.WAIT, [Reason.BEFORE_SHORT_TAIL], [tail_start], config.idle_poll_s,
+                       observation_id=observation.observation_id, never_fit_task_ids=never)
+
+    # ---- steps 3-4: headroom, ranking, scan
     blocks: dict[str, tuple[Reason, ...]] = {}
     blocking_windows: list[str] = []
     daily_blocked = False
@@ -611,6 +732,60 @@ def decide(
                task_blocks=blocks, never_fit_task_ids=never)
 
 
+def _decide_kickstart(config, state, ranked, observation, short, daily, now_utc, day, never, out) -> Decision:
+    """Idle short window inside the run period: dispatch exactly one kickstart, or nothing.
+
+    Short headroom is not taken from the idle reading (it describes a window that has ended); the weekly
+    reserve, the weekly headroom and the daily cap still apply.
+    """
+    weekly = observation.windows.get(config.weekly_window_key) if config.weekly_window_key else None
+    period = weekly.epoch_id if weekly is not None else None
+    same_period = state.kickstart_period == period or same_epoch(state.kickstart_period, period)
+    attempts = state.kickstart_attempts if same_period else 0  # a new run period starts a fresh count
+    if state.kickstart_fired:
+        retry_at = None if state.kickstart_finished_at is None else \
+            state.kickstart_finished_at + timedelta(seconds=config.kickstart_retry_after_s)
+        if retry_at is None or now_utc < retry_at:  # one kickstart per idle stretch: wait for an ACTIVE window
+            return out(Action.WAIT, [Reason.KICKSTART_PENDING], [retry_at] if retry_at else [],
+                       config.max_capacity_recheck_s, observation_id=observation.observation_id,
+                       never_fit_task_ids=never)
+    if attempts >= config.kickstart_max_attempts:
+        return out(Action.WAIT, [Reason.KICKSTART_EXHAUSTED], [], config.max_capacity_recheck_s,
+                   observation_id=observation.observation_id, never_fit_task_ids=never)
+    windows = {**observation.windows, SHORT_KEY: replace(short, used_percent=Decimal(0), used_bp=0)}
+    best: tuple[tuple[int, int, int], TaskCandidate, SliceSpec] | None = None
+    for rank, task in enumerate(ranked):
+        for index, spec in enumerate(task.slices):
+            est = spec.estimates_bp.get(SHORT_KEY)
+            if est is None or est > config.kickstart_max_short_bp or _statically_impossible(config, spec):
+                continue
+            wins, dly = _slice_blockers(config, spec, windows, daily)
+            if wins or dly:
+                continue
+            key = (est, rank, index)
+            if best is None or key < best[0]:
+                best = (key, task, spec)
+    common = dict(policy_revision=config.revision, reasons=(Reason.KICKSTART,), kickstart=True, local_day=day,
+                  next_check_at=now_utc + timedelta(seconds=config.active_monitor_interval_s),
+                  observation_id=observation.observation_id, never_fit_task_ids=never)
+    if best is not None:
+        _, task, spec = best
+        return Decision(Action.DISPATCH, task_id=task.task_id, slice_name=spec.name,
+                        estimates_bp=dict(spec.estimates_bp), **common)
+    if not ranked:  # nothing runnable: never spend a window on an empty queue
+        return out(Action.WAIT, [Reason.EMPTY_QUEUE], [], config.idle_poll_s, never_fit_task_ids=never)
+    spec = kickstart_slice(config)
+    wins, dly = _slice_blockers(config, spec, windows, daily)
+    if not wins and not dly:
+        return Decision(Action.DISPATCH, slice_name=spec.name, estimates_bp=dict(spec.estimates_bp), **common)
+    reasons = ([Reason.INSUFFICIENT_WINDOW] if wins else []) + ([Reason.DAILY_CAP] if dly else [])
+    events = [observation.windows[w].resets_at for w in wins if observation.windows[w].resets_at is not None]
+    if dly:
+        events.append(next_local_day_start(config, now_utc, allowed_only=True))
+    return out(Action.WAIT, reasons, events, config.max_capacity_recheck_s, observation_id=observation.observation_id,
+               blocking_windows=tuple(sorted(wins)), never_fit_task_ids=never)
+
+
 # ------------------------------------------------------------- revalidation
 
 
@@ -632,12 +807,14 @@ def revalidate_claim(
     *,
     claim_day: date,
     claim_policy_revision: str,
+    kickstart: bool = False,
 ) -> RevalidationResult:
     """Step 5 recheck of a claimed slice against a refreshed observation.
 
     `state.reserved_bp` includes the attempt's own reservation, which is excluded
     from the daily comparison. `state.outstanding_attempt_id` is expected to be
-    the attempt itself and is not treated as a blocker.
+    the attempt itself and is not treated as a blocker. A `kickstart` claim accepts an idle
+    short reading and does not take short headroom from it.
     """
     reasons: list[Reason] = []
     if claim_policy_revision != config.revision:
@@ -645,13 +822,16 @@ def revalidate_claim(
     if local_day(config, now_utc) != claim_day:
         reasons.append(Reason.DAY_CHANGED)
     reasons += _control_reasons(config, state, now_utc, own_attempt=True)
-    check = _check_observation(config, observation, now_utc, now_mono)
+    check = _check_observation(config, observation, now_utc, now_mono, allow_short_idle=kickstart)
     reasons += [r for r in check.reasons if r not in reasons]
     blocking: list[str] = []
     if check.action is None:
         for key in config.window_keys:
             est = slice_spec.estimates_bp.get(key)
-            headroom = FULL_BP - observation.windows[key].used_bp - config.reserves_bp[key]
+            used = observation.windows[key].used_bp
+            if kickstart and key == SHORT_KEY and short_idle(observation.windows[key], observation):
+                used = 0
+            headroom = FULL_BP - used - config.reserves_bp[key]
             if est is None or est > headroom:
                 blocking.append(key)
         if blocking:
@@ -759,6 +939,8 @@ def _monitor_obs_valid(config: PolicyConfig, obs: QuotaObservation, baseline: Qu
 def _monitor_limits(config: PolicyConfig, baseline: QuotaObservation, latest: QuotaObservation, prior_bp: int) -> list[MonitorReason]:
     reasons: list[MonitorReason] = []
     for key in config.window_keys:
+        if config.kickstart and key == SHORT_KEY and short_idle(latest.windows[key], latest):
+            continue  # an expired short reading says nothing about the window a kickstart is starting
         used = latest.windows[key].used_bp
         if used >= FULL_BP:
             reasons.append(MonitorReason.QUOTA_EXHAUSTED)

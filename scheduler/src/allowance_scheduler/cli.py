@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence, TextIO
 
 from .appserver import AppServerError
-from .config import ConfigError, InstanceConfig, load_config
+from .config import WINDOW_POLICY_ENV, WINDOW_POLICY_KEYS, ConfigError, InstanceConfig, load_config
 from .estimates import (
     Catalog,
     CatalogError,
@@ -54,7 +54,7 @@ from .interfaces import Clock, FakeClock, SystemClock
 from .lifecycle import reconcile_attempt
 from .lock import ExclusiveLock, LockHeldError
 from .metrics import compute_metrics, latest_observation
-from .policy import Action, DurableState, Decision, decide, local_day
+from .policy import KICKSTART_PROJECT, Action, DurableState, Decision, decide, local_day
 from .reasons import categories
 from .revisions import (
     PolicyRefused,
@@ -170,7 +170,15 @@ def _decision_dict(d: Decision) -> dict[str, Any]:
             "blocking_windows": list(d.blocking_windows), "task_id": d.task_id, "slice": d.slice_name,
             "estimates_bp": dict(d.estimates_bp) if d.estimates_bp else None,
             "next_check_at": d.next_check_at.isoformat(), "policy_revision": d.policy_revision,
-            "never_fit_task_ids": list(d.never_fit_task_ids)}
+            "never_fit_task_ids": list(d.never_fit_task_ids), "kickstart": d.kickstart}
+
+
+def _window_settings(cfg: InstanceConfig, policy, pstate) -> dict[str, Any]:
+    """Applied time-window settings with their origin (env | file | default; `persisted` for an older active revision)."""
+    stale = bool(pstate and pstate.active_revision and pstate.active_revision != cfg.policy.revision)
+    return {k: {"value": getattr(policy, k), "env": WINDOW_POLICY_ENV[k],
+                "source": "persisted" if stale else cfg.policy_sources.get(k, "default")}
+            for k in WINDOW_POLICY_KEYS}
 
 
 def _step_dict(r: StepResult, policy_revision: str) -> dict[str, Any]:
@@ -290,9 +298,15 @@ def cmd_status(env: Env) -> int:
     try:
         policy, pstate = _policy_for_read(cfg, store)
         scope = pstate.scope_id if pstate and pstate.scope_id else None
-        counts = {r.state: r.n for r in store.all("SELECT state, COUNT(*) AS n FROM task GROUP BY state")}
+        counts = {r.state: r.n for r in store.all(
+            "SELECT state, COUNT(*) AS n FROM task WHERE project_id<>? GROUP BY state", (KICKSTART_PROJECT,))}
         states = ("queued", "active", "blocked") if not args.all else None
-        rows = store.all("SELECT * FROM task ORDER BY created_at, task_id")
+        rows = store.all("SELECT * FROM task WHERE project_id<>? ORDER BY created_at, task_id", (KICKSTART_PROJECT,))
+        kickstarts = [{"kind": "kickstart", "task_id": t.task_id, "state": t.state, "created_at": t.created_at,
+                       "started_turns": t.started_turns, "workload": f"{t.workload_kind} v{t.workload_version}"}
+                      for t in store.all("SELECT * FROM task WHERE project_id=? ORDER BY created_at, task_id",
+                                         (KICKSTART_PROJECT,))]
+        kick_row = store.one("SELECT * FROM kickstart_state WHERE scope_id=?", (scope,)) if scope else None
         task_list = []
         for t in rows:
             if states is not None and t.state not in states:
@@ -356,7 +370,14 @@ def cmd_status(env: Env) -> int:
                        "config_policy_pending": bool(pstate and pstate.active_revision != cfg.policy.revision),
                        "timezone": policy.timezone, "allowed_days": sorted(policy.allowed_days),
                        "reserves_bp": dict(policy.reserves_bp), "daily_cap_bp": cap,
-                       "weekly_window_key": policy.weekly_window_key},
+                       "weekly_window_key": policy.weekly_window_key,
+                       "window_settings": _window_settings(cfg, policy, pstate),
+                       "kickstart_state": {"enabled": policy.kickstart, "fired": bool(kick_row and kick_row.fired),
+                                           "consecutive_attempts": int(kick_row.attempts) if kick_row else 0,
+                                           "finished_at": kick_row.finished_at if kick_row else None,
+                                           "count": int(kick_row.kickstarts) if kick_row else 0,
+                                           "last_fired_at": kick_row.fired_at if kick_row else None,
+                                           "recent": kickstarts[-5:]}},
             "control": {"paused": bool(scope_row and scope_row.paused), "stopped": bool(scope_row and scope_row.stopped)},
             "tasks": {"counts": counts, "list": task_list},
             "decision": decision, "current_evaluation": current,
@@ -617,6 +638,7 @@ def _dry_run(env: Env) -> int:
             out = {"dry_run": True, "decision": _decision_dict(d), "quota_source": source, "mutations": mutations,
                    "policy_revision": used_policy.revision, "reasons": reasons, "categories": categories(reasons),
                    "would_dispatch": None if d.action is not Action.DISPATCH else {"task_id": d.task_id, "slice": d.slice_name,
+                                                                                     "kickstart": d.kickstart,
                                                                                      "estimates_bp": dict(d.estimates_bp or {})},
                    "observation_kind": None if obs is None else type(obs).__name__, "gate": gate_info}
             return rep.result(out)
@@ -865,7 +887,7 @@ COMMANDS: dict[str, Callable[[Env], int]] = {
 def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None, err: TextIO | None = None,
          **kw: Any) -> int:
     """Entry point. Keyword-only extras are test seams: clock, transport_factory, version_fn, digest_fn,
-    stop_event, install_signals."""
+    stop_event, install_signals, environ (the SCHED_* overrides; default: the process environment)."""
     out, err = out or sys.stdout, err or sys.stderr
     try:
         args = build_parser().parse_args(argv)
@@ -877,7 +899,7 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None, err: T
     if not args.config:
         return rep.error("usage", "--config PATH is required", EXIT_USAGE)
     try:
-        cfg = load_config(args.config, provider="fake" if args.fake_provider else None)
+        cfg = load_config(args.config, provider="fake" if args.fake_provider else None, environ=kw.get("environ"))
     except ConfigError as exc:
         return rep.error("invalid_config", str(exc), EXIT_USAGE)
     rep.simulation = cfg.simulation

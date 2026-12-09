@@ -62,7 +62,38 @@ python3 -m venv .venv
 }
 ```
 
-ポリシーの任意キーは `idle_rule_verified`、`snapshot_max_age_s`、`idle_poll_s`、`active_monitor_interval_s`、`max_capacity_recheck_s`、`backoff_base_s`、`backoff_cap_s` である。精算（settlement）の任意キーは `deadline_s`、`poll_interval_s`、`zero_delta_is_settlement`、`early_settle_stable_reads`、`zero_delta_precision_bound_bp` である。`zero_delta_precision_bound_bp` は正の整数または `null` で、既定は 100 である。プロバイダーの使用量は整数パーセントなので、ゼロ差分でも枠が動いていれば最大でこの値を請求する。`null` は厳格な動作（ゼロ差分は曖昧として未解決にする）を意味する。`provider` は `"codex"` または `"fake"` である。`fake_scenario`（fake のみ）にシナリオファイルを指定する。データベースは `state_dir/scheduler.db`、ワーカーのロックは `scheduler.db.lock`、起こすためのファイルは `state_dir/wake` である。
+ポリシーの任意キーは `idle_rule_verified`、`snapshot_max_age_s`、`idle_poll_s`、`active_monitor_interval_s`、`max_capacity_recheck_s`、`backoff_base_s`、`backoff_cap_s`、および時間帯の制約（次節）の `run_before_weekly_reset_hours`、`short_tail_minutes`、`short_reset_margin_s`、`kickstart`、`kickstart_max_short_bp`、`kickstart_retry_after_s`、`kickstart_max_attempts` である。精算（settlement）の任意キーは `deadline_s`、`poll_interval_s`、`zero_delta_is_settlement`、`early_settle_stable_reads`、`zero_delta_precision_bound_bp` である。`zero_delta_precision_bound_bp` は正の整数または `null` で、既定は 100 である。プロバイダーの使用量は整数パーセントなので、ゼロ差分でも枠が動いていれば最大でこの値を請求する。`null` は厳格な動作（ゼロ差分は曖昧として未解決にする）を意味する。`provider` は `"codex"` または `"fake"` である。`fake_scenario`（fake のみ）にシナリオファイルを指定する。データベースは `state_dir/scheduler.db`、ワーカーのロックは `scheduler.db.lock`、起こすためのファイルは `state_dir/wake` である。
+
+### 時間帯の制約と 1 日のリズム
+
+利用者自身が AI を多く使うため、スケジューラは利用者の枠を先に食わないよう、決まった時間帯だけで動く。仕様は `docs/01-quota-policy.md` の「時間帯の制約」である。設定はポリシーのキーで指定し、環境変数で上書きできる。
+
+| ポリシーのキー | 環境変数での上書き | 値と既定 |
+| --- | --- | --- |
+| `run_before_weekly_reset_hours` | `SCHED_RUN_BEFORE_WEEKLY_RESET_HOURS` | 正の数、または `null`（環境変数では `none` / `null`）で制限なし。省略時は制限なし。DeepAlpha の初期値は 72 |
+| `short_tail_minutes` | `SCHED_SHORT_TAIL_MINUTES` | 1〜300 の数、または `null`。省略時は制限なし。DeepAlpha の初期値は 60 |
+| `kickstart` | `SCHED_KICKSTART` | `true` / `false`。省略時は `false`。DeepAlpha の初期値は `true` |
+| `kickstart_max_short_bp` | `SCHED_KICKSTART_MAX_SHORT_BP` | 正の整数。既定は 300 |
+| `short_reset_margin_s` | `SCHED_SHORT_RESET_MARGIN_S` | 0 以上の数。既定は 60 |
+| `kickstart_retry_after_s` | `SCHED_KICKSTART_RETRY_AFTER_S` | 0 以上の数。既定は 900 |
+| `kickstart_max_attempts` | `SCHED_KICKSTART_MAX_ATTEMPTS` | 正の整数。既定は 3 |
+
+- 環境変数は設定ファイルの値より優先する。値が不正なら、`run` を含むすべてのコマンドが終了コード 2（`invalid_config`）で起動を拒否する。
+- 適用した値とその出所（`env` / `file` / `default`。有効な版が設定ファイルの版と異なるときは `persisted`）は、`status` の `policy.window_settings` に出る（人が読む出力にも同じ項目が出る）。
+- これらのキーはポリシー版の内容に含まれる。環境変数で値が変わると、版の名前に `+env.<8桁>` が付いた新しい版として永続化される（`run` の開始時）。設定ファイルの値を変えるときは、従来どおり `revision` の名前も変える。これらは保護対象のキーではないので、`migrate-policy` は不要である。値が既定（制限なし、`kickstart` 無効、300、60）のキーは版の内容に書かない。
+- DeepAlpha の初期値は、全曜日、短期枠の予約 1000 bp、週間枠の予約 1000 bp、日次上限なし、週間リセットの 72 時間前から（`run_before_weekly_reset_hours`）、短期枠の末尾 60 分（`short_tail_minutes`）、起動あり、起動の上限 300 bp、リセットの余裕 60 秒である。
+
+1 日のリズム（短期枠は 5 時間、週間枠は 7 日である）：
+
+1. 週間リセットの 72 時間より前は、何も送信しない（`outside_run_period`）。次の確認は期間の開始時刻である。期間の開始時刻は、観測した週間枠の `resetsAt` から毎回計算するので、リセット時刻が動けば追従する。
+2. 期間内で、新しい観測が短期枠の停止（アイドル）を示したとき、起動（kickstart）を 1 件だけ送る。送信できるタスクのうち短期枠の見積りが 300 bp 以下で最小のスライスを選ぶ。なければ、キューに送信できるタスクが 1 件以上ある場合に限り、組み込みの最小ターン `window-kickstart` を送る。キューが空なら何もしない。起動にも週間枠の予約と余地の確認を適用する。
+3. 起動の後は、短期枠が動き始めたことを観測するまで 2 回目の起動をしない（待っている間の理由コードは `kickstart_pending`。この状態は永続化されるので、再起動をまたいでも二重に起動しない）。ただし、起動の試行がターンを始めずに終わった場合（送信の拒否、未送信など）は直ちに、試行が終わってから `kickstart_retry_after_s` 秒たっても短期枠が動かない場合はその時点で、起動済みの印を外して再び起動する。短期枠が動くのを確認しないまま起動が `kickstart_max_attempts` 回続いたら、理由コード `kickstart_exhausted` で起動を止め、短期枠が動くのを観測するか、次の実行期間（週間枠の周期が変わったとき）に入るまで再開しない。連続回数と時刻は永続化される（`status` の `policy.kickstart_state.consecutive_attempts`、`finished_at`）。短期枠が動いている間、リセットまで残り 60 分より前は待つ（`before_short_tail`、次の確認は末尾の開始時刻）。
+4. 末尾（リセット前の 60 分）に入ったら、通常の余地の計算（予約 1000 bp を含む）で、収まる限り続けてタスクを送信する。ターンの期限は、通常の期限と「短期枠のリセット − 60 秒」の早い方である。期限に達したターンは 1 回だけ中断を要求し、リセットをまたがない。残りがスライスの実時間の上限より短くても送信は許可する。
+5. 短期枠がリセットされると、再びアイドルになり、手順 2 に戻る。
+
+アイドルの判定は実環境で未確認である。初版は、鮮度のある観測で短期枠の `resetsAt` が観測の受信時刻より前のときだけアイドルとみなす（プロバイダが `idle` と報告した枠も含める）。起動の判定には `idle_rule_verified` を要求しないが、アイドルの読みを余地の計算に使うのは起動の判定だけである（短期枠の余地は起動の判定では 0 使用として扱い、週間枠の余地と日次上限は通常どおり確認する）。起動後に短期枠が動き始めるまでは、`kickstart_pending` で待つ。
+
+起動のターンは内部タスクである。予約済みのプロジェクト `_scheduler`、ワークロード `window-kickstart`（読み取り専用、応答は「OK」のみ、成果物なし、見積り 短期 50 bp / 週間 20 bp）で、起動のたびにキーが異なる冪等キー `kickstart:<アイドルだった枠のリセット時刻>:<連番>` で作る。`enqueue` では送信できず（未登録として拒否する）、`status` の `tasks` にも出ない。`status` の `policy.kickstart_state`（有効か、起動済みか、回数、最後の起動時刻、最近の内部タスク。種別 `kickstart`）で確認する。見積もりカタログとサンプルの対象外である。
 
 ### ポリシー版
 
@@ -108,8 +139,13 @@ python3 -m venv .venv
 | `paused`、`stopped` | `paused`、`stopped` |
 | `disallowed_day` | `disallowed_day` |
 | `insufficient_quota_window` | `insufficient_window`（`blocking_windows` を伴う） |
+| `outside_run_period` | `outside_run_period`（週間リセットまでの残りが `run_before_weekly_reset_hours` より長い。次回確認は期間の開始） |
+| `before_short_tail` | `before_short_tail`（短期枠のリセットまでの残りが `short_tail_minutes` より長い。次回確認は末尾の開始） |
+| `kickstart_pending` | `kickstart_pending`（起動済みで、短期枠が動き始めるのか再起動の時刻を待っている。次回確認は再起動の時刻） |
+| `kickstart_exhausted` | `kickstart_exhausted`（短期枠が動かないまま起動が `kickstart_max_attempts` 回続いた。短期枠が動くか次の実行期間まで再開しない） |
+| `kickstart` | `kickstart`（判定の理由。アイドルの短期枠を始める 1 件の送信。`dispatch` の判定に付き、`kickstart: true` を持つ） |
 | `daily_cap` | `daily_cap` |
-| `invalid_readings` | `stale_observation`、`quota_read_failed`、`invalid_observation`、`missing_window`、`no_observation`、`reset_due` |
+| `invalid_readings` | `stale_observation`、`quota_read_failed`、`invalid_observation`、`missing_window`、`no_observation`、`reset_due`、`idle_unverified` |
 | `unverified_setup` | `included_only_unverified`、`profile_unverified`、`supervised_turn_unverified`、`binary_version_mismatch`、`schema_digest_drift`、`identity_not_ok`、`contract_status_invalid` |
 | `unresolved_attempt` | `attempt_outstanding`、および `turn_not_found_requires_reconcile`、`ambiguous_zero_delta` のような復旧理由 |
 
@@ -127,7 +163,7 @@ SIGKILL によって停止要求が残った場合：`run`（dry-run 以外）�
 
 ## シミュレーション（オフライン）
 
-`--fake-provider scenario.json`、または `"provider": "fake"` と `fake_scenario` は、同じワーカー、キュー、ストア、CLI の背後にテスト用の fake を接続する。出力にはすべて印が付く。人が読む出力は `*** SIMULATION ... ***` で始まり、JSON は `"simulation": true` を持つ。シミュレーションは Codex を起動せず、アカウントにも接続しない。シミュレーション専用のワークロードは `sim-notes` と `sim-report`（ペイロード `{"topic": str, "steps": int?}`、スライス `small` と `large`、タスクごとに `artifacts/<workload>/<task-id>/` へ成果物を1つ）である。シミュレーション上の時計と利用枠は `state/sim_state.json` に永続化されるため、別々の起動が1つのタイムラインを続ける。シナリオのキー（すべて任意）：`start`、`speed`、`turn_duration_s`、`usage_percent`、`usage_percent_by_workload`、`reflection_delay_s`、`windows`、`external_usage`、`resets`、`read_failures`、`turn_statuses`（`src/allowance_scheduler/simulation.py` を参照）。
+`--fake-provider scenario.json`、または `"provider": "fake"` と `fake_scenario` は、同じワーカー、キュー、ストア、CLI の背後にテスト用の fake を接続する。出力にはすべて印が付く。人が読む出力は `*** SIMULATION ... ***` で始まり、JSON は `"simulation": true` を持つ。シミュレーションは Codex を起動せず、アカウントにも接続しない。シミュレーション専用のワークロードは `sim-notes` と `sim-report`（ペイロード `{"topic": str, "steps": int?}`、スライス `small` と `large`、タスクごとに `artifacts/<workload>/<task-id>/` へ成果物を1つ）である。シミュレーション上の時計と利用枠は `state/sim_state.json` に永続化されるため、別々の起動が1つのタイムラインを続ける。シナリオのキー（すべて任意）：`start`、`speed`、`turn_duration_s`、`usage_percent`、`usage_percent_by_workload`、`reflection_delay_s`、`windows`、`external_usage`、`resets`、`read_failures`、`turn_statuses`、`idle_short_window`、`short_window_s`（`src/allowance_scheduler/simulation.py` を参照）。`windows.short.idle: true` は、期限切れの短期枠（過去の `resetsAt`）から始める。`idle_short_window: true` のとき、短期枠は期限が切れたあと次の使用まで停止のままで、使用が起きるとその時刻から `short_window_s` 秒（既定 18000）の新しい枠が始まる。これで「アイドル → 起動 → 待機 → 末尾 → リセット → アイドル」の流れをオフラインで通せる。`usage_percent_by_workload` には `window-kickstart` も指定できる。
 
 ```
 scheduler --config c.json enqueue task.json

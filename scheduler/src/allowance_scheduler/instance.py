@@ -20,16 +20,18 @@ from .config import SIM_WORKLOADS, InstanceConfig
 from .contract import ContractError, ContractStatus, DispatchGate, load_status
 from .estimates import Catalog, build_catalog, load_catalog, record_sample
 from .interfaces import Clock, QuotaReader, SystemClock
-from .policy import PolicyConfig
+from .policy import KICKSTART_PROJECT, PolicyConfig
 from .simulation import SimProvider, SimWorkload, load_scenario, sim_default_slices, sim_profile
 from .store import Store
 from .worker import Worker
 from .workload_impls import (
     DeepAlphaDevWorkload,
     DocumentSynthesisWorkload,
+    KickstartWorkload,
     dev_profile,
     doc_profile,
     executor_policy_for,
+    kickstart_profile,
     subprocess_runner,
     worker_config_for,
 )
@@ -64,6 +66,10 @@ def build_instance_registry(cfg: InstanceConfig) -> tuple[WorkloadRegistry, Cata
         if kind in SIM_WORKLOADS:
             registry.register(SimWorkload(sim_profile(
                 kind, workspace_root=cfg.workspace_root(kind), artifact_root=art, execution=ex, slices=slices[(kind, 1)])))
+    # internal-only, fixed estimates: not part of the estimate catalog and never submittable
+    registry.register(KickstartWorkload(
+        kickstart_profile(workspace_root=os.path.join(cfg.state_dir, "kickstart-workspace"), artifact_root=art,
+                          execution=ex), simulation=cfg.simulation))
     return registry, catalog
 
 
@@ -139,6 +145,10 @@ def make_codex_provider(cfg: InstanceConfig, policy: PolicyConfig, registry: Wor
 
 def make_recorder(store: Store, cfg: InstanceConfig, catalog_revision: str) -> Callable[[str], None]:
     def record(attempt_id: str) -> None:
+        owner = store.one("SELECT t.project_id FROM attempt a JOIN task t ON t.task_id=a.task_id WHERE a.attempt_id=?",
+                          (attempt_id,))
+        if owner is not None and owner.project_id == KICKSTART_PROJECT:
+            return  # fixed-estimate internal turns do not feed the estimate catalog
         record_sample(store, attempt_id, quota_mapping=cfg.policy.mapping_revision,
                       execution_profile=cfg.execution_label, catalog_revision=catalog_revision,
                       window_key=cfg.policy.weekly_window_key)

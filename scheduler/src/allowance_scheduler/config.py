@@ -12,9 +12,11 @@ Rules
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -68,14 +70,39 @@ def _number(value: Any, where: str) -> float:
 
 _POLICY_REQUIRED = {"revision", "timezone", "allowed_days", "reserves_bp", "scope_id", "mapping_revision"}
 _POLICY_OPTIONAL = {"daily_cap_bp", "weekly_window_key", "idle_rule_verified", "snapshot_max_age_s", "idle_poll_s",
-                    "active_monitor_interval_s", "max_capacity_recheck_s", "backoff_base_s", "backoff_cap_s"}
+                    "active_monitor_interval_s", "max_capacity_recheck_s", "backoff_base_s", "backoff_cap_s",
+                    "run_before_weekly_reset_hours", "short_tail_minutes", "short_reset_margin_s", "kickstart",
+                    "kickstart_max_short_bp", "kickstart_retry_after_s", "kickstart_max_attempts"}
 _POLICY_FLOATS = ("snapshot_max_age_s", "idle_poll_s", "active_monitor_interval_s", "max_capacity_recheck_s",
                   "backoff_base_s", "backoff_cap_s")
 
 
+# Time-window settings: file key -> environment override. They are not guarded keys (no migrate-policy).
+WINDOW_POLICY_KEYS = ("run_before_weekly_reset_hours", "short_tail_minutes", "kickstart", "kickstart_max_short_bp",
+                      "short_reset_margin_s", "kickstart_retry_after_s", "kickstart_max_attempts")
+WINDOW_POLICY_ENV = {
+    "run_before_weekly_reset_hours": "SCHED_RUN_BEFORE_WEEKLY_RESET_HOURS",
+    "short_tail_minutes": "SCHED_SHORT_TAIL_MINUTES",
+    "kickstart": "SCHED_KICKSTART",
+    "kickstart_max_short_bp": "SCHED_KICKSTART_MAX_SHORT_BP",
+    "short_reset_margin_s": "SCHED_SHORT_RESET_MARGIN_S",
+    "kickstart_retry_after_s": "SCHED_KICKSTART_RETRY_AFTER_S",
+    "kickstart_max_attempts": "SCHED_KICKSTART_MAX_ATTEMPTS",
+}
+_WINDOW_DEFAULTS = {"run_before_weekly_reset_hours": None, "short_tail_minutes": None, "kickstart": False,
+                    "kickstart_max_short_bp": 300, "short_reset_margin_s": 60.0,
+                    "kickstart_retry_after_s": 900, "kickstart_max_attempts": 3}
+
+
 def policy_to_json(cfg: PolicyConfig) -> dict[str, Any]:
-    """Canonical JSON form of a policy (what is persisted as a policy revision)."""
-    return {
+    """Canonical JSON form of a policy (what is persisted as a policy revision).
+
+    The time-window keys are written when they differ from the "off" defaults, so revisions stored before
+    these keys existed keep their content hash.
+    """
+    window = {k: (int(v) if isinstance(v, float) and v.is_integer() else v)  # 72 and 72.0 are one revision
+              for k in WINDOW_POLICY_KEYS if (v := getattr(cfg, k)) != _WINDOW_DEFAULTS[k]}
+    return {**window,
         "revision": cfg.revision, "timezone": cfg.timezone, "allowed_days": sorted(cfg.allowed_days),
         "reserves_bp": dict(sorted(cfg.reserves_bp.items())), "daily_cap_bp": cfg.daily_cap_bp,
         "weekly_window_key": cfg.weekly_window_key, "scope_id": cfg.scope_id,
@@ -98,6 +125,20 @@ def policy_from_json(data: Any, where: str = "policy") -> PolicyConfig:
             kwargs[key] = _number(d[key], f"{where}.{key}")
     if "idle_rule_verified" in d:
         kwargs["idle_rule_verified"] = _bool(d["idle_rule_verified"], f"{where}.idle_rule_verified")
+    for key in ("run_before_weekly_reset_hours", "short_tail_minutes"):
+        if d.get(key) is not None:
+            kwargs[key] = _number(d[key], f"{where}.{key}")
+    if "short_reset_margin_s" in d:
+        kwargs["short_reset_margin_s"] = _number(d["short_reset_margin_s"], f"{where}.short_reset_margin_s")
+    if "kickstart" in d:
+        kwargs["kickstart"] = _bool(d["kickstart"], f"{where}.kickstart")
+    for key in ("kickstart_max_short_bp", "kickstart_max_attempts"):
+        if key in d:
+            if isinstance(d[key], bool) or not isinstance(d[key], int):
+                raise ConfigError(f"{where}.{key} must be a positive integer")
+            kwargs[key] = d[key]
+    if "kickstart_retry_after_s" in d:
+        kwargs["kickstart_retry_after_s"] = _number(d["kickstart_retry_after_s"], f"{where}.kickstart_retry_after_s")
     for key in ("daily_cap_bp", "weekly_window_key"):
         if d.get(key) is not None:
             kwargs[key] = d[key]
@@ -108,6 +149,73 @@ def policy_from_json(data: Any, where: str = "policy") -> PolicyConfig:
             mapping_revision=_str(d["mapping_revision"], f"{where}.mapping_revision"), **kwargs)
     except (ValueError, TypeError) as exc:
         raise ConfigError(f"{where}: {exc}") from exc
+
+
+def _env_number(raw: str, name: str, *, nullable: bool) -> float | None:
+    text = raw.strip()
+    if nullable and text.lower() in ("none", "null"):
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        raise ConfigError(f"environment {name}={raw!r} is not a number" + (" or none/null" if nullable else "")) from None
+    if not math.isfinite(value):
+        raise ConfigError(f"environment {name}={raw!r} must be finite")
+    return int(value) if value == int(value) else value
+
+
+def _env_value(key: str, raw: str) -> Any:
+    name = WINDOW_POLICY_ENV[key]
+    if key in ("run_before_weekly_reset_hours", "short_tail_minutes"):
+        value = _env_number(raw, name, nullable=True)
+        if value is not None and value <= 0:
+            raise ConfigError(f"environment {name}={raw!r} must be positive")
+        if key == "short_tail_minutes" and value is not None and not 1 <= value <= 300:
+            raise ConfigError(f"environment {name}={raw!r} must be within [1, 300]")
+        return value
+    if key in ("short_reset_margin_s", "kickstart_retry_after_s"):
+        value = _env_number(raw, name, nullable=False)
+        if value < 0:
+            raise ConfigError(f"environment {name}={raw!r} must be >= 0")
+        return value
+    if key == "kickstart":
+        text = raw.strip().lower()
+        if text in ("true", "1", "yes", "on"):
+            return True
+        if text in ("false", "0", "no", "off"):
+            return False
+        raise ConfigError(f"environment {name}={raw!r} must be true or false")
+    value = _env_number(raw, name, nullable=False)
+    if value != int(value) or value <= 0:
+        raise ConfigError(f"environment {name}={raw!r} must be a positive integer")
+    return int(value)
+
+
+def apply_window_env(data: Any, env: Mapping[str, str]) -> tuple[Any, dict[str, str]]:
+    """Layer the SCHED_* environment over the file's `policy` object.
+
+    Returns (policy data, source per time-window key: "env" | "file" | "default"). The environment wins;
+    an invalid value raises ConfigError (startup is refused). When an override changes a value, the revision
+    label gains a suffix derived from the changed values, so the change is a new persisted policy revision.
+    """
+    if not isinstance(data, dict):
+        return data, {}
+    merged = dict(data)
+    sources = {k: ("file" if k in data else "default") for k in WINDOW_POLICY_KEYS}
+    changed: dict[str, Any] = {}
+    for key in WINDOW_POLICY_KEYS:
+        raw = env.get(WINDOW_POLICY_ENV[key])
+        if raw is None:
+            continue
+        value = _env_value(key, raw)
+        sources[key] = "env"
+        if value != data.get(key, _WINDOW_DEFAULTS[key]):
+            changed[key] = value
+        merged[key] = value
+    if changed and isinstance(merged.get("revision"), str) and merged["revision"]:
+        digest = hashlib.sha256(json.dumps(changed, sort_keys=True).encode()).hexdigest()[:8]
+        merged["revision"] = f"{merged['revision']}+env.{digest}"
+    return merged, sources
 
 
 def settlement_from_json(data: Any, where: str = "settlement") -> SettlementConfig:
@@ -155,6 +263,7 @@ class InstanceConfig:
     identity_fingerprint: str | None = None
     estimate_catalog: str | None = None
     fake_scenario: str | None = None
+    policy_sources: Mapping[str, str] = field(default_factory=dict)  # time-window key -> env | file | default
 
     @property
     def db_path(self) -> str:
@@ -195,8 +304,11 @@ _TOP_REQUIRED = {"config_version", "provider", "paths", "policy", "workloads", "
 _TOP_OPTIONAL = {"settlement", "codex", "estimate_catalog", "fake_scenario"}
 
 
-def load_config(path: str | os.PathLike, *, provider: str | None = None) -> InstanceConfig:
-    """Load and validate a configuration file. `provider` overrides the file's provider (simulation flag)."""
+def load_config(path: str | os.PathLike, *, provider: str | None = None,
+                environ: Mapping[str, str] | None = None) -> InstanceConfig:
+    """Load and validate a configuration file. `provider` overrides the file's provider (simulation flag).
+
+    `environ` (default: the process environment) supplies the SCHED_* time-window overrides."""
     p = Path(path)
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
@@ -204,10 +316,11 @@ def load_config(path: str | os.PathLike, *, provider: str | None = None) -> Inst
         raise ConfigError(f"cannot read config {str(p)!r}: {exc.strerror}") from exc
     except json.JSONDecodeError as exc:
         raise ConfigError(f"config is not valid JSON: {exc.msg}") from exc
-    return parse_config(data, os.path.abspath(p), provider=provider)
+    return parse_config(data, os.path.abspath(p), provider=provider, environ=environ)
 
 
-def parse_config(data: Any, config_path: str, *, provider: str | None = None) -> InstanceConfig:
+def parse_config(data: Any, config_path: str, *, provider: str | None = None,
+                 environ: Mapping[str, str] | None = None) -> InstanceConfig:
     base = os.path.dirname(config_path)
     d = _check_keys(data, "config", _TOP_REQUIRED, _TOP_OPTIONAL)
     if d["config_version"] != CONFIG_VERSION or isinstance(d["config_version"], bool):
@@ -253,7 +366,8 @@ def parse_config(data: Any, config_path: str, *, provider: str | None = None) ->
             if _nested(pa, pb):
                 raise ConfigError(f"paths.{na} and paths.{nb} must not be equal or nested")
 
-    policy = policy_from_json(d["policy"])
+    policy_data, policy_sources = apply_window_env(d["policy"], os.environ if environ is None else environ)
+    policy = policy_from_json(policy_data)
     if not set(policy.reserves_bp) <= set(WINDOW_KEYS):
         raise ConfigError(f"policy.reserves_bp keys must be within {list(WINDOW_KEYS)}")
     if effective == "codex" and policy.mapping_revision != CODEX_MAPPING_REVISION:
@@ -282,4 +396,5 @@ def parse_config(data: Any, config_path: str, *, provider: str | None = None) ->
         path=config_path, provider=effective, state_dir=state_dir, artifact_root=artifact_root,
         workspace_roots=roots, repositories=repos, policy=policy, settlement=settlement,
         workloads=tuple(workloads), execution=execution, codex_command=codex_command, contract_status=contract,
-        identity_fingerprint=fingerprint, estimate_catalog=catalog, fake_scenario=scenario)
+        identity_fingerprint=fingerprint, estimate_catalog=catalog, fake_scenario=scenario,
+        policy_sources=policy_sources)

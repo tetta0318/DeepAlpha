@@ -24,7 +24,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from .contract import ExecutionProfile
 from .codex_executor import ExecutorPolicy
-from .interfaces import ResultStatus, WorkloadFailure, WorkloadFailureKind, WorkloadResult
+from .interfaces import ResultStatus, TurnContext, WorkloadFailure, WorkloadFailureKind, WorkloadResult
+from .policy import KICKSTART_KIND
 from .taskqueue import RetryPolicy
 from .worker import WorkerConfig
 from .workloads import (
@@ -447,6 +448,53 @@ class DeepAlphaDevWorkload(ProfiledWorkload):
         return sha
 
 
+# ------------------------------------------------------------- window kickstart
+
+KICKSTART_PROMPT = "Reply with exactly the two letters OK and nothing else. Do not read, write or run anything."
+KICKSTART_INPUT_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {}}
+
+
+def kickstart_profile(*, workspace_root: str, artifact_root: str, execution: ExecutionProfile,
+                      timeout_s: float = 300.0) -> WorkloadProfile:
+    slices = {"kickstart": SliceDef("kickstart", {"short": 50, "weekly": 20}, int(timeout_s),
+                                    "Reply OK; the only purpose is to start the short window.")}
+    return WorkloadProfile(
+        kind=KICKSTART_KIND, version=1, input_schema=KICKSTART_INPUT_SCHEMA, workspace_root=workspace_root,
+        artifact_root=os.path.join(artifact_root, KICKSTART_KIND), sandbox="read-only", network=False,
+        execution=execution, timeout_s=timeout_s,
+        retry=RetryPolicy(failure_retry_limit=0, transient_retry_limit=0, max_started_turns=1), slices=slices,
+        catalog_revision="kickstart-1", repeat_safe=True)
+
+
+class KickstartWorkload(ProfiledWorkload):
+    """Built-in `window-kickstart`: a read-only turn that only has to start the short window.
+
+    Internal: the scheduler enqueues it under the reserved project; users cannot submit it. Any completed
+    turn is accepted and no artifact is produced. `simulation` adds the setting the fake executor reads.
+    """
+
+    internal = True
+
+    def __init__(self, profile: WorkloadProfile, *, simulation: bool = False) -> None:
+        super().__init__(profile)
+        self.simulation = simulation
+
+    def prepare_context(self, task_id, attempt_id, payload, slice_name, checkpoint):
+        failure = self.validate_input(payload)
+        if failure is not None:
+            return failure
+        if slice_name not in self.profile.slices:
+            return WorkloadFailure(WorkloadFailureKind.UNAUTHORIZED, f"slice {slice_name!r} is not in the catalog")
+        os.makedirs(self.profile.workspace_root, mode=0o700, exist_ok=True)
+        settings = dict(self.profile.turn_settings(None))
+        if self.simulation:
+            settings["sim_workload"] = KICKSTART_KIND
+        return TurnContext(self.profile.workspace_root, KICKSTART_PROMPT, settings)
+
+    def validate_result(self, task_id, attempt_id, payload, checkpoint, output):
+        return WorkloadResult(ResultStatus.COMPLETED, "window kickstart turn completed")
+
+
 # -------------------------------------------------------------------- wiring
 
 
@@ -454,7 +502,7 @@ def build_registry(*, document_root: str, artifact_root: str, worktree_root: str
                    repositories: Mapping[str, str], execution: ExecutionProfile, runner: Runner = subprocess_runner,
                    doc_slices: Mapping[str, SliceDef] | None = None,
                    dev_slices: Mapping[str, SliceDef] | None = None,
-                   retry: RetryPolicy | None = None) -> WorkloadRegistry:
+                   retry: RetryPolicy | None = None, kickstart_root: str | None = None) -> WorkloadRegistry:
     """Both initial workloads, registered under one registry (and so one queue/worker path)."""
     registry = WorkloadRegistry()
     registry.register(DocumentSynthesisWorkload(doc_profile(
@@ -464,6 +512,10 @@ def build_registry(*, document_root: str, artifact_root: str, worktree_root: str
         worktree_root=worktree_root, artifact_root=artifact_root, execution=execution, slices=dev_slices,
         retry=retry),
         repositories=repositories, runner=runner))
+    registry.register(KickstartWorkload(kickstart_profile(
+        workspace_root=kickstart_root or os.path.join(os.path.dirname(os.path.abspath(worktree_root)),
+                                                      "kickstart-workspace"),
+        artifact_root=artifact_root, execution=execution)))
     return registry
 
 
@@ -491,6 +543,6 @@ def worker_config_for(registry: WorkloadRegistry, base: WorkerConfig | None = No
     return replace(base or WorkerConfig(), turn_timeout_s=timeout)
 
 
-__all__ = ["DOC_KIND", "DEV_KIND", "DocumentSynthesisWorkload", "DeepAlphaDevWorkload", "RunResult", "Runner",
+__all__ = ["KICKSTART_KIND", "KickstartWorkload", "kickstart_profile", "DOC_KIND", "DEV_KIND", "DocumentSynthesisWorkload", "DeepAlphaDevWorkload", "RunResult", "Runner",
            "subprocess_runner", "build_registry", "executor_policy_for", "worker_config_for", "doc_profile",
            "dev_profile", "TASK_ID_RE"]

@@ -14,7 +14,7 @@ from __future__ import annotations
 import enum
 import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Mapping
 
@@ -40,15 +40,21 @@ from .interfaces import (
 from .lifecycle import Charge, handle_from_dict, result_from_dict, result_to_dict, workload_failure_to_dict
 from .lock import ExclusiveLock
 from .policy import (
+    KICKSTART_KIND,
+    KICKSTART_PROJECT,
+    SHORT_KEY,
     Action,
     Decision,
     MonitorAction,
     PolicyConfig,
+    kickstart_slice,
     monitor_observation_valid,
     decide,
     local_day,
     monitor,
     revalidate_claim,
+    short_idle,
+    turn_deadline_cap,
 )
 from .settlement import SettlementConfig, Verdict, evaluate, finalize_at_deadline
 from .store import (
@@ -62,7 +68,7 @@ from .store import (
     loads,
     parse_dt,
 )
-from .taskqueue import TaskQueue
+from .taskqueue import RetryPolicy, TaskQueue, TaskRequest
 
 _TERMINAL_TURN = (TurnStatus.COMPLETED, TurnStatus.INTERRUPTED, TurnStatus.FAILED)
 
@@ -184,7 +190,31 @@ class Worker:
             return StepResult(kind, decision=d, reasons=tuple(r.value for r in d.reasons),
                               next_check_at=d.next_check_at)
         assert isinstance(obs, QuotaObservation)
+        if d.kickstart and d.task_id is None:  # the built-in turn: an internal task exists only from here on
+            task = self._enqueue_kickstart(obs)
+            if task is None:
+                return StepResult(StepKind.WAIT, decision=d, reasons=("no workload registered",),
+                                  next_check_at=d.next_check_at)
+            d = replace(d, task_id=task.task_id)
         return self._claim_and_run(d, obs)
+
+    def _enqueue_kickstart(self, obs: QuotaObservation):
+        """Create the internal `window-kickstart` task (reserved project, one idempotency key per kickstart)."""
+        if (KICKSTART_KIND, 1) not in self.workloads:
+            return None
+        for row in self.store.all("SELECT task_id FROM task WHERE scope_id=? AND project_id=?"
+                                  " AND state IN ('queued','blocked')", (self.scope_id, KICKSTART_PROJECT)):
+            self.queue.cancel(row.task_id, "scheduler", "orphaned kickstart task")  # crash between enqueue and claim
+        short = obs.windows.get(SHORT_KEY)
+        idle = iso(short.resets_at) if short is not None and short.resets_at is not None else "idle"
+        n = self.store.one("SELECT COUNT(*) AS n FROM task WHERE scope_id=? AND project_id=?",
+                           (self.scope_id, KICKSTART_PROJECT)).n
+        request = TaskRequest(
+            project_id=KICKSTART_PROJECT, idempotency_key=f"kickstart:{idle}:{n + 1}", workload_kind=KICKSTART_KIND,
+            workload_version=1, payload={}, slices=[kickstart_slice(self.config)], priority=99,
+            retry=RetryPolicy(failure_retry_limit=0, transient_retry_limit=0, max_started_turns=1),
+            scope_id=self.scope_id)
+        return self.queue.enqueue(request, workloads=self.workloads)
 
     @staticmethod
     def _decision_detail(d: Decision, cands: list[Any], obs: Any, now: datetime) -> dict[str, Any]:
@@ -215,6 +245,10 @@ class Worker:
         self.store.save_observation(self.scope_id, result)
         ok = isinstance(result, QuotaObservation)
         self.store.note_read(self.scope_id, ok, self.clock.now())
+        if ok and self.config.kickstart:
+            short = result.windows.get(SHORT_KEY)
+            if short is not None and short.state.value == "active" and not short_idle(short, result):
+                self.store.clear_kickstart(self.scope_id, self.clock.now())  # the short window runs again
         if not ok and result.retry_at is not None:
             self.store.set_provider_retry(self.scope_id, "quota_read", result.retry_at, self.clock.now())
         return result
@@ -233,12 +267,12 @@ class Worker:
             policy_revision=self.config.revision, claim_day=local_day(self.config, now), now=now,
             pre_commit=lambda: self._hook("before_claim_commit"))
         self._hook("after_claim_commit")
-        return self._run_attempt(att.attempt_id, obs)
+        return self._run_attempt(att.attempt_id, obs, kickstart=d.kickstart)
 
     def _released(self, attempt_id: str, task_id: str, state: str, reasons: tuple[str, ...]) -> StepResult:
         return StepResult(StepKind.RELEASED, attempt_id=attempt_id, task_id=task_id, task_state=state, reasons=reasons)
 
-    def _run_attempt(self, attempt_id: str, admission: QuotaObservation) -> StepResult:
+    def _run_attempt(self, attempt_id: str, admission: QuotaObservation, *, kickstart: bool = False) -> StepResult:
         att = self.store.get_attempt(attempt_id)
         task = self.queue.get_task(att.task_id)
         wl = self.workloads.get((task.workload_kind, task.workload_version))
@@ -274,7 +308,8 @@ class Worker:
         state = self.queue.durable_state(self.scope_id, self.config, now)
         ledger = self.store.get_ledger(attempt_id)
         rv = revalidate_claim(self.config, state, spec, ledger.reserved_bp, obs, now, self.clock.monotonic(),
-                              claim_day=date.fromisoformat(att.claim_day), claim_policy_revision=att.policy_revision)
+                              claim_day=date.fromisoformat(att.claim_day), claim_policy_revision=att.policy_revision,
+                              kickstart=kickstart)
         if not rv.ok:
             return rel("revalidation failed: " + ",".join(r.value for r in rv.reasons))
         self._hook("before_dispatch_intent")
@@ -283,9 +318,20 @@ class Worker:
         turn_deadline = now + timedelta(seconds=self.wcfg.turn_timeout_s)
         if task.deadline_dt is not None:
             turn_deadline = min(turn_deadline, task.deadline_dt)
+        cap = turn_deadline_cap(self.config, obs)  # never cross the short reset (tail rule)
+        if cap is not None:
+            turn_deadline = min(turn_deadline, max(cap, now))  # past the cap already: interrupt at the first tick
+        idle_key = period = None
+        if kickstart:
+            short = obs.windows.get(SHORT_KEY)
+            idle_key = iso(short.resets_at) if short is not None and short.resets_at is not None else "idle"
+            wk = self.config.weekly_window_key
+            period = obs.windows[wk].epoch_id if wk is not None and wk in obs.windows else None
         refused = lifecycle.commit_dispatch_intent(
             self.store, now, attempt_id, baseline_observation_id=obs.observation_id, config=self.config,
-            turn_deadline=turn_deadline, dispatch_deadline=now + timedelta(seconds=self.wcfg.dispatch_timeout_s))
+            turn_deadline=turn_deadline, dispatch_deadline=now + timedelta(seconds=self.wcfg.dispatch_timeout_s),
+            on_commit=(lambda c: self.store.mark_kickstart_fired(c, self.scope_id, now, attempt_id, idle_key, period))
+            if kickstart else None)
         if refused:
             return self._released(attempt_id, task.task_id, self.queue.get_task(task.task_id).state, refused)
         self._hook("after_dispatch_intent")
@@ -304,6 +350,8 @@ class Worker:
         elif result.outcome in (DispatchOutcome.REJECTED, DispatchOutcome.UNSENT):
             if result.retry_at is not None:
                 self.store.set_provider_retry(self.scope_id, "dispatch", result.retry_at, self.clock.now())
+            if kickstart:  # definitely no turn: the kickstart did not happen, allow another at once
+                self.store.release_kickstart(self.scope_id, attempt_id, self.clock.now())
             return rel(f"dispatch {result.outcome.value}: {result.detail}", transient=True)
         else:
             lifecycle.set_recovery_reason(self.store, self.clock.now(), attempt_id,
@@ -492,6 +540,7 @@ class Worker:
             Charge(status, verdict.charged_bp, {**verdict.evidence, "reason": verdict.reason}),
             rng_value=self._rng(), repeat_safe=bool(getattr(wl, "repeat_safe", False)),
             pre_commit=lambda: self._hook("before_resolve_commit"))
+        self.store.finish_kickstart(self.scope_id, attempt_id, self.clock.now())  # no-op for other attempts
         if self.on_resolved is not None:
             try:
                 self.on_resolved(attempt_id)
