@@ -1,53 +1,49 @@
-# Development workflow
+# 開発の進め方
 
-## Scope and language
+## 範囲と言語
 
-Until the scheduler is complete, start development when the user requests a feature or task. That request authorizes implementation, independent verification, review, and merge within the agreed scope. Continue through those stages without asking the user to approve each handoff.
+スケジューラが完成するまでは、ユーザーが機能や作業を依頼した時点で開発を始める。その依頼により、合意した範囲での実装、独立した検証、レビュー、マージまでが許可される。各段階の受け渡しのたびにユーザーの承認を求めず、最後まで進める。
 
-Discuss design decisions, ask questions, and report results to the user in Japanese. Write design documents and agreed specifications in Japanese, keeping code identifiers, method names, reason codes and acceptance IDs as they are. Write task notes, commits, and agent-to-agent reviews in English.
+ユーザーとの会話、設計書、合意した仕様、作業メモ、引き継ぎ、エージェント間の依頼とレビューは、すべて日本語で書く。コード、コード内のコメントと docstring、コミットメッセージは英語で書く。メソッド名、理由コード、受入条件の ID などの識別子は、日本語の文中でもそのまま使う。
 
-## Design and task boundaries
+## 設計とタスクの区切り
 
-The user and the design lead agree on expected behavior before implementation. Record decisions in the relevant design document. For each task, identify the specification, acceptance criteria, and dependencies. Choose a scope that can be verified and merged independently.
+実装の前に、ユーザーと設計リードが期待する動作について合意し、該当する設計書に記録する。タスクごとに、仕様、受入条件、依存関係を明らかにする。範囲は、単独で検証してマージできる大きさにする。
 
-If an unresolved requirement affects behavior, or the agreed design needs to change, pause the affected work. The design lead explains the decision, options, and recommendation to the user. Continue independent work within the original request.
+動作に影響する要件が未解決の場合や、合意した設計を変える必要が出た場合は、影響を受ける作業を止める。設計リードが、判断すべき点、選択肢、推奨をユーザーに説明する。元の依頼の範囲で独立して進められる作業は続ける。
 
-## Implementation and independent verification
+## 実装と独立した検証
 
-- **Luna implements.** Work on a task branch, follow existing project conventions, add relevant unit tests, and commit the change. Record the base and candidate commits, the acceptance criteria, and the test commands and results. Independent tasks may proceed on separate branches while review is pending.
-- **Sol verifies.** Derive test cases and expected results from the agreed design before inspecting Luna's implementation. Cover relevant normal, boundary, and failure cases. Run the checks against the candidate commit and record reproducible failures.
-- **The design lead reviews.** Inspect the diff, Sol's results, and regression risks. Return actionable findings to Luna. After a fix, repeat the affected checks and review the updated candidate. Approval applies to the reviewed commit.
+- **Luna が実装する。** タスク用のブランチで作業し、既存の慣習に従い、関係する単体テストを追加してコミットする。ベースと候補のコミット、受入条件、テストのコマンドと結果を記録する。互いに独立したタスクは、レビュー待ちの間も別のブランチで進めてよい。
+- **Sol が検証する。** Luna の実装を見る前に、合意した設計からテストケースと期待結果を導く。通常、境界、失敗の各ケースを必要に応じて網羅する。候補のコミットに対してチェックを実行し、再現できる失敗を記録する。
+- **設計リードがレビューする。** 差分、Sol の結果、回帰のリスクを確認し、対応すべき指摘を Luna に返す。修正後は、影響のあるチェックを繰り返し、更新された候補をレビューする。承認は、レビューしたコミットに対してだけ有効とする。
 
-## Merge and handoff
+## マージと引き継ぎ
 
-Use a branch-based workflow without pull requests. After independent verification and approval, test the approved change together with the current main branch. Merge one task at a time. If main advances, repeat the integration check against the new tip. If conflict resolution changes the implementation, send the revised diff through verification and review before merging.
+プルリクエストを使わず、ブランチで作業する。独立した検証と承認の後、承認した変更を最新の main と組み合わせてテストする。マージは 1 タスクずつ行う。main が進んだら、新しい先端に対して統合のチェックをやり直す。衝突の解消で実装が変わった場合は、変わった差分を検証とレビューに通してからマージする。
 
-At each handoff, record the task state, last checked commit, test results, and next action so another session can continue accurately. Once the related tasks are merged, verify the feature end to end and report what works and any remaining issues to the user in Japanese.
+受け渡しのたびに、タスクの状態、最後に確認したコミット、テストの結果、次のアクションを記録し、別のセッションが正確に続きから進められるようにする。関連するタスクがすべてマージされたら、機能を端から端まで確かめ、動くことと残っている問題をユーザーに報告する。
 
-## Communication language
+# 読み込む量とトークン消費を抑える
 
-Use Japanese for all communication with the user and for design documents. Use English for code, commits, and all communication between AI agents, including task assignments, handoffs, and reviews.
+エージェントは、読んだファイルの分だけ費用がかかり、その内容は以後の手順のたびに送り直される。1 つのタスクに必要なファイルが少数の小さなものになるようにプロジェクトを設計し、必要なものだけを読んで作業する。
 
-# Keeping context and token use small
+## 作業の仕方
 
-Agents pay for every file they read, and every later step re-sends it. Design the project so that a task needs only a few small files, and work so that only those are read.
+- **地図から始める。** ある部分のコードに触る前に、その部分の `ARCHITECTURE.md`（スケジューラなら `scheduler/ARCHITECTURE.md`）を読み、タスクに必要なモジュールを選ぶ。どこに何があるかを知るために全体を読まない。
+- **検索してから、範囲を絞って読む。** 名前、理由コード、受入条件の ID などで `rg`・`grep` を使って場所を特定し、関係する行の範囲だけを読む。ファイル全体を読むのは、その大半を書き換えるときだけにする。
+- **設計書は、指定された節だけを読む。** タスクの依頼には設計書と節を書く。その節と、そこから明示的にリンクされた箇所だけを読む。
+- **タスクのファイル範囲から出ない。** 依頼には、変更する見込みのファイルと実行するテストを書く。範囲外のファイルが必要になったら、まず検索で確かめ、範囲を広げた理由を引き継ぎに書く。
+- **テストは狭く回し、報告は短くする。** 作業中は触った部分のテストだけを実行し、コミットの前に全体を 1 回実行する。長い出力はファイルに出し、要約と失敗箇所だけを見る（`tail`、`grep`）。終了コードは必ず確認する。引き継ぎやレビューにログ全体を貼らない。
+- **レビューは差分から行い、読み直さない。** レビューでは `git diff --stat` と受入テストから始め、リスクのある部分（状態の変更、利用枠の計上、復旧、セキュリティ）の差分だけを読む。検証担当は、実装ではなく設計書の節からテストを導く。
+- **引き継ぎは決まった項目だけを短く書く。** タスク、ベースと候補のコミット、受入条件の ID、変更したファイル、テストのコマンドと結果（件数と終了コード）、未解決の質問、次のアクション。経緯の説明やコードの転記はしない。
 
-## How to work
+## コードと文書の作り方
 
-- **Start from the map.** Before touching code in a component, read its `ARCHITECTURE.md` (for the scheduler: `scheduler/ARCHITECTURE.md`). Pick the modules the task needs from it. Do not read the whole tree to find out where something lives.
-- **Search, then read ranges.** Locate code with `rg`/`grep` (names, reason codes, acceptance IDs) and read only the relevant line ranges. Read a whole file only when you will change most of it.
-- **Read the cited spec section, not the whole document.** Task assignments name the design document and section; read that section and anything it links to explicitly.
-- **Stay inside the task's file scope.** Every task assignment lists the files expected to change and the tests to run. If the work needs files outside that list, search them first, and record in the handoff why the scope grew.
-- **Run tests narrowly, report briefly.** Run the tests for the touched component while iterating, and the full suite once before committing. Send long output to a file and look at the summary and failures only (`tail`, `grep`); always check the exit code. Never paste full logs into handoffs or reviews.
-- **Review by diff, not by rereading.** Reviewers start from `git diff --stat` and the acceptance tests, then read only the hunks that carry risk (state changes, money/quota accounting, recovery, security). Verifiers derive their tests from the spec section, not from the implementation.
-- **Keep handoffs short and structured:** task, base and candidate commits, acceptance IDs, files changed, test command and result (counts and exit code), open questions, next action. No narrative and no copied code.
-
-## How to structure the code and documents
-
-- **Small modules with one job.** Aim for at most 300 lines per module; 500 is the hard limit, and any exception is listed with its reason in `ARCHITECTURE.md`. Split by responsibility, not by phase or date.
-- **Every module starts with a docstring** of one to three lines: what it does, its public entry points, and what it must not depend on. A reader should be able to decide from the docstring alone whether to open the rest.
-- **Packages expose a public API** in `__init__.py`; other packages import only from it. No imports of `_private` names across modules. Dependency direction is fixed and enforced by a test.
-- **Tests mirror the source layout** (`src/<pkg>/core/x.py` → `tests/core/test_x.py`), with shared fakes and builders in one support package. A change to one module should need one test file.
-- **`ARCHITECTURE.md` is part of the change.** Any commit that adds, moves, splits or removes a module, or changes a public entry point, updates `ARCHITECTURE.md` in the same commit. Keep it to a table: module, responsibility, public entry points, depends on, where to change X. Target about 100–150 lines per component.
-- **Design documents: one topic each, stable headings.** Record a decision once and link to it from elsewhere instead of repeating it. Keep acceptance IDs in the document that owns the behavior. Move superseded documents to `docs/archive/` and say what replaced them.
-- **Keep the repository lean.** Do not commit generated files, logs, local state, virtual environments, IDE settings or large data. Test fixtures are the smallest sanitized samples that prove the case.
+- **モジュールは小さく、役割は 1 つにする。** 1 モジュール 300 行以下を目安とし、500 行を上限とする。超える場合は理由を `ARCHITECTURE.md` に書く。分け方は役割で決め、段階や日付では分けない。
+- **各モジュールの冒頭に 1〜3 行の docstring を書く。** 何をするか、公開している入口、依存してはいけない先を書く。docstring だけで、続きを開く必要があるか判断できるようにする。
+- **パッケージは公開の入口を `__init__.py` に置く。** 他のパッケージはそこからだけ import する。モジュールをまたいで `_` で始まる非公開の名前を import しない。依存の向きは固定し、テストで強制する。
+- **テストはソースと同じ配置にする**（`src/<pkg>/core/x.py` なら `tests/core/test_x.py`）。共通の偽物と組み立て用の関数は 1 つの支援パッケージにまとめる。1 モジュールの変更が 1 つのテストファイルで済むようにする。
+- **`ARCHITECTURE.md` は変更の一部として扱う。** モジュールの追加、移動、分割、削除、または公開の入口の変更を含むコミットでは、同じコミットで `ARCHITECTURE.md` を更新する。中身は表（モジュール、役割、公開の入口、依存先、「〇〇を変えるならここ」）にし、1 つの部分につき 100〜150 行程度に収める。
+- **設計書は 1 文書 1 テーマにし、見出しを安定させる。** 決定は 1 か所だけに書き、ほかからはリンクする。受入条件の ID は、その動作を受け持つ文書に置く。置き換わった文書は `docs/archive/` に移し、何に置き換わったかを書く。
+- **リポジトリを軽く保つ。** 生成物、ログ、ローカルの状態、仮想環境、IDE の設定、大きなデータはコミットしない。テスト用のデータは、そのケースを示せる最小の、個人情報を除いたものにする。
