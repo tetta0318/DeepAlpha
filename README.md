@@ -18,12 +18,16 @@
 
 - [全体基本設計 v0.2](docs/project_design_v02.md)：現在の目的、段階、構成、導入順
 - [市場調査の詳細設計 v0.1](docs/market_research_design_v01.md)：第2段階のデータモデル、調査結果の契約、評価プロトコル（v0.2 が優先）
-- [移植可能なスケジューラの設計](scheduler/README.md)：設計順、コンポーネント境界、段階別の仕様と受入条件
-- [スケジューラの運用方針](scheduler/docs/01-quota-policy.md)：開始判定と時間帯の制約（週間リセット前 72 時間、5時間枠の最後の 60 分）
-- [スケジューラ運用手順](scheduler/OPERATIONS.md)：設定、コマンド、環境変数
+- [移植可能なスケジューラの設計（Gleaner）](https://github.com/tetta0318/Gleaner/blob/main/README.md)：設計順、コンポーネント境界、段階別の仕様と受入条件
+- [スケジューラの運用方針（Gleaner）](https://github.com/tetta0318/Gleaner/blob/main/docs/01-quota-policy.md)：開始判定と時間帯の制約（週間リセット前 72 時間、5時間枠の最後の 60 分）
+- [Gleaner OPERATIONS](https://github.com/tetta0318/Gleaner/blob/main/OPERATIONS.md)：設定、コマンド、環境変数
 - [会話のまとめ](docs/archive/conversation_summary.md)：検討の背景と未決事項
 
-仕様を変更した場合は、現行方針を v0.2 とスケジューラ設計に反映し、古い案との違いが分かるようにします。
+仕様を変更した場合は、現行方針を v0.2 と Gleaner のスケジューラ設計に反映し、古い案との違いが分かるようにします。
+
+## スケジューラの設定
+
+スケジューラは [Gleaner](https://github.com/tetta0318/Gleaner) を使います。DeepAlpha 用の設定例は [config/gleaner.json](config/gleaner.json) です。`~/.config/gleaner/deepalpha/instance.json` にコピーし、実際のパスと契約情報（契約状態ファイル、識別指紋）を設定してください。状態・成果物・作業ツリーは DeepAlpha の外に置きます。コマンドは [Gleaner OPERATIONS](https://github.com/tetta0318/Gleaner/blob/main/OPERATIONS.md) を参照してください。
 
 ## 開発方針
 
@@ -38,7 +42,6 @@
 ```text
 DeepAlpha/
 ├── README.md
-├── scheduler/            # 独立したスケジューラ（設計・実装・テスト）
 ├── docs/                 # 設計資料・調査記録
 │   ├── project_design_v02.md
 │   ├── market_research_design_v01.md

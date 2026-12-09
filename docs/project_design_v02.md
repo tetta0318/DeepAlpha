@@ -18,7 +18,7 @@
 | 調査ワーカー | 市場の問いを発見し、企業との関係と反証材料を調べる | 市場調査 |
 | 記録・評価 | 根拠、候補入りの経路、選定時点、後日の結果を結ぶ | 市場調査 |
 
-スケジューラはタスクの取得、利用枠判定、実行履歴を担当する。ワーカー固有の入力と成果はプロジェクト側で定義する。実装の成果はコード差分とテスト結果、市場調査の成果は出典付き仮説となる。段階別の実装仕様は [Scheduler design](../scheduler/README.md)、DeepAlpha での運用方針は [開始判定と時間帯の制約](../scheduler/docs/01-quota-policy.md) を参照する。
+スケジューラはタスクの取得、利用枠判定、実行履歴を担当する。ワーカー固有の入力と成果はプロジェクト側で定義する。実装の成果はコード差分とテスト結果、市場調査の成果は出典付き仮説となる。段階別の実装仕様は [Scheduler design（Gleaner）](https://github.com/tetta0318/Gleaner/blob/main/README.md)、DeepAlpha での運用方針は [開始判定と時間帯の制約（Gleaner）](https://github.com/tetta0318/Gleaner/blob/main/docs/01-quota-policy.md) を参照する。
 
 ## 第1段階　実装を進める
 
