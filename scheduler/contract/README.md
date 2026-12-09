@@ -1,6 +1,6 @@
 # Codex usage contract: evidence record
 
-Status: Phase 0 code and fixtures are in place. A live read-only probe (P0.1) passed on 2026-12-09 and pinned the binary, schema digest and quota mapping. Included-only eligibility and a supervised turn are not verified, so live dispatch stays disabled (P0.4). Only an operator who has real sanitized evidence below may change a flag in `status.json`.
+Status: Phase 0 code and fixtures are in place. A live read-only probe (P0.1) passed on 2026-12-09 and pinned the binary, schema digest and quota mapping. A supervised document-synthesis turn passed on 2026-12-10 (JST) with profile `gpt-6.1-terra` / `low` / `default`. Included-only eligibility (step 5) is not verified, so live dispatch stays disabled (P0.4). Only an operator who has real sanitized evidence below may change a flag in `status.json`.
 
 ## Version matrix
 
@@ -29,7 +29,7 @@ Methods used: `initialize`, `initialized`, `account/read`, `account/rateLimits/r
 | 2d | Absent fields never mean unused | 2 | fixture-only (`MISSING_WINDOW`) | `rate_limits_missing_weekly` |
 | 2e | Slot swap, compat-only, map without bucket, duplicates, invalid values | 2 | fixture-only | `rate_limits_*` |
 | 3a | Included-only setup confirmed | 3 | pending-live | |
-| 3b | One supervised read-only turn: before snapshot, event ordering, terminal status, post-turn reads | 3 | pending-live (turn probe arrives with Phase 3) | |
+| 3b | One supervised read-only turn: before snapshot, event ordering, terminal status, post-turn reads | 3 | live-passed (see "Supervised turns") | |
 | 3c | Timeout and interrupt behavior | 3 | fixture-only until supervised | |
 | 4a | Natural reset and idle-window representations | 4 | pending-live (`idle_rule_verified` stays false) | `rate_limits_expired_reset` |
 | 4b | 429 and rate-limit errors | 4 | fixture-only | reader tests |
@@ -53,6 +53,16 @@ Three `account/rateLimits/read` calls with no task running, on macOS arm64 with 
 - Response latency: 3.6 s on the first read after startup, then 1.2 s and 0.7 s. The 15 s freshness budget holds, but the first read after spawning App Server uses a quarter of it.
 
 These reads establish the mapping only. They do not establish charging behavior, included-only eligibility (step 5), or idle-window representation (step 4).
+
+## Supervised turns 2026-12-10 (JST)
+
+Run with `python -m allowance_scheduler.live run --supervised-run --confirm-live`, one `document-synthesis` task, `whole-section` slice, read-only sandbox, no network.
+
+1. Model `gpt-6.2-sol` (the local `config.toml` default) was rejected by the backend: HTTP 400 `model_not_found`, "not supported when using Codex with a ChatGPT account". The turn failed before inference. Short 57 % and weekly 20 % stayed unchanged over 7 reads, so the attempt was reconciled with proof of zero. `model/list` on the same account lists `gpt-6.1-terra` as the default; profiles must name a listed model.
+2. The weekly `resetsAt` alternated between 1797092109 and 1797092110 across reads within one epoch. Exact-match epoch ids made settlement report `epoch_changed`. Epoch identity now tolerates up to 120 s of reset drift (`interfaces.same_epoch`).
+3. Model `gpt-6.1-terra`, effort `low`, service tier `default`: the turn completed in about 10 s. `turn/start` was accepted and correlated, and the result validated and was written as a verified artifact. The short window moved 57 → 58 % in the first read after the turn (about 10 s). The weekly window stayed at 20 % for the whole 60 s settlement window. Settlement correctly stopped at `ambiguous_zero_delta`. The attempt was reconciled with a 100 bp charge, the upper bound of an unseen weekly delta at integer precision, and the task succeeded.
+
+Findings: metering reflects within seconds; a small turn is below weekly integer precision, so the strict zero-delta rule needs an operator reconcile after almost every small turn. This is an open policy decision.
 
 ## Running the probe
 

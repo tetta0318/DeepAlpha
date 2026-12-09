@@ -46,10 +46,10 @@ def test_default_status_disables_with_all_reasons():
 def test_shipped_status_file_keeps_live_dispatch_disabled():
     status = c.load_status(CONTRACT_DIR / "status.json")
     assert status.binary_version == "codex-cli 0.163.0"
-    assert not status.included_only_verified and not status.supervised_turn_verified
+    assert not status.included_only_verified
     g = gate(status)
     assert not g.allowed
-    assert {c.INCLUDED_ONLY_UNVERIFIED, c.SUPERVISED_TURN_UNVERIFIED, c.PROFILE_UNVERIFIED} <= set(g.reasons)
+    assert c.INCLUDED_ONLY_UNVERIFIED in g.reasons
 
 
 @pytest.mark.parametrize("override,reason", [
