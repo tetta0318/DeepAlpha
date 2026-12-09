@@ -4,7 +4,7 @@
 
 Until the scheduler is complete, start development when the user requests a feature or task. That request authorizes implementation, independent verification, review, and merge within the agreed scope. Continue through those stages without asking the user to approve each handoff.
 
-Discuss design decisions, ask questions, and report results to the user in Japanese. Write agreed specifications, task notes, commits, and agent-to-agent reviews in English.
+Discuss design decisions, ask questions, and report results to the user in Japanese. Write design documents and agreed specifications in Japanese, keeping code identifiers, method names, reason codes and acceptance IDs as they are. Write task notes, commits, and agent-to-agent reviews in English.
 
 ## Design and task boundaries
 
@@ -26,4 +26,4 @@ At each handoff, record the task state, last checked commit, test results, and n
 
 ## Communication language
 
-Use Japanese for all communication with the user. Use English for all communication between AI agents, including task assignments, handoffs, and reviews.
+Use Japanese for all communication with the user and for design documents. Use English for code, commits, and all communication between AI agents, including task assignments, handoffs, and reviews.
