@@ -103,7 +103,7 @@ class Worker:
         workloads: Mapping[tuple[str, int], Workload], clock: Clock, *,
         settlement: SettlementConfig | None = None, rng: Any = None,
         crash_hook: Callable[[str], None] | None = None, worker_config: WorkerConfig | None = None,
-        sleep: Callable[[float], None] | None = None,
+        sleep: Callable[[float], None] | None = None, on_resolved: Callable[[str], None] | None = None,
     ) -> None:
         if config.scope_id != scope_id:
             raise ValueError("policy config scope_id must match the worker scope")
@@ -115,6 +115,7 @@ class Worker:
             self.wcfg = worker_config or WorkerConfig()
             self.rng = rng or random.Random()
             self.crash_hook = crash_hook
+            self.on_resolved = on_resolved  # called with the attempt id after each resolution; never raises
             self.sleep = sleep or (clock.advance if hasattr(clock, "advance") else time.sleep)  # type: ignore[attr-defined]
             self.queue = TaskQueue(store, clock)
             store.ensure_scope(scope_id, config.revision, clock.now())
@@ -177,13 +178,32 @@ class Worker:
             now = self.clock.now()
             state = self.queue.durable_state(self.scope_id, self.config, now)
             d = decide(self.config, state, cands, obs, now, self.clock.monotonic(), rng_value=self._rng())
-        self.store.record_decision(self.scope_id, now, d)
+        self.store.record_decision(self.scope_id, now, d, self._decision_detail(d, cands, obs, now))
         if d.action is not Action.DISPATCH:
             kind = StepKind.REFUSE if d.action is Action.REFUSE else StepKind.WAIT
             return StepResult(kind, decision=d, reasons=tuple(r.value for r in d.reasons),
                               next_check_at=d.next_check_at)
         assert isinstance(obs, QuotaObservation)
         return self._claim_and_run(d, obs)
+
+    @staticmethod
+    def _decision_detail(d: Decision, cands: list[Any], obs: Any, now: datetime) -> dict[str, Any]:
+        """Evidence kept with each decision for status and utilization metrics (Phase 4)."""
+        runnable = [c for c in cands if c.dependencies_satisfied and (c.retry_at is None or c.retry_at <= now)
+                    and (c.expires_at is None or c.expires_at > now)]
+        detail: dict[str, Any] = {
+            "queued": len(cands), "runnable": len(runnable),
+            "blocking_windows": list(d.blocking_windows),
+            "task_blocks": {t: [r.value for r in rs] for t, rs in d.task_blocks.items()},
+            "never_fit": list(d.never_fit_task_ids),
+        }
+        if isinstance(obs, QuotaObservation):
+            detail["observation"] = {"id": obs.observation_id, "received_at": iso(obs.received_at), "windows": {
+                k: {"used_bp": w.used_bp, "resets_at": iso(w.resets_at), "epoch_id": w.epoch_id}
+                for k, w in obs.windows.items()}}
+        elif obs is not None:
+            detail["failure"] = {"kind": obs.kind.value, "received_at": iso(obs.received_at)}
+        return detail
 
     def _read_quota(self) -> QuotaObservation | QuotaReadFailure:
         started = self.clock.now()
@@ -472,5 +492,10 @@ class Worker:
             Charge(status, verdict.charged_bp, {**verdict.evidence, "reason": verdict.reason}),
             rng_value=self._rng(), repeat_safe=bool(getattr(wl, "repeat_safe", False)),
             pre_commit=lambda: self._hook("before_resolve_commit"))
+        if self.on_resolved is not None:
+            try:
+                self.on_resolved(attempt_id)
+            except Exception:  # bookkeeping must never disturb the attempt lifecycle
+                pass
         return StepResult(StepKind.RESOLVED, attempt_id=attempt_id, task_id=att["task_id"],
                           task_state=res["task_state"], reasons=(res["reason"],), charged_bp=res["charged_bp"])

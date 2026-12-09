@@ -155,7 +155,7 @@ def test_migrations_idempotent(tmp_path):
     assert s.schema_version() == SCHEMA_VERSION
     s.migrate()
     s2 = Store(tmp_path / "a.db")
-    assert s2.all("SELECT * FROM schema_version") and len(s2.all("SELECT * FROM schema_version")) == 1
+    assert [r.version for r in s2.all("SELECT * FROM schema_version ORDER BY version")] == list(range(1, SCHEMA_VERSION + 1))
     assert s.conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert s.conn.execute("PRAGMA synchronous").fetchone()[0] == 2
     assert s.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"

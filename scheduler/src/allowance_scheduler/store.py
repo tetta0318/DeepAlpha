@@ -295,7 +295,51 @@ _V1: tuple[str, ...] = (
     )""",
 )
 
-MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = ((1, _V1),)
+# Phase 4 (additive): decision detail, policy revisions, estimate catalog revisions and outcome samples.
+_V2: tuple[str, ...] = (
+    "ALTER TABLE decision ADD COLUMN detail_json TEXT",
+    """CREATE TABLE policy_revision (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        scope_id TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        config_json TEXT NOT NULL,
+        config_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        migration INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (scope_id, revision)
+    )""",
+    """CREATE TABLE estimate_catalog (
+        revision TEXT PRIMARY KEY,
+        catalog_json TEXT NOT NULL,
+        catalog_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        activated_seq INTEGER NOT NULL
+    )""",
+    """CREATE TABLE estimate_sample (
+        sample_id TEXT PRIMARY KEY,
+        recorded_at TEXT NOT NULL,
+        workload_kind TEXT NOT NULL,
+        workload_version INTEGER NOT NULL,
+        slice_name TEXT NOT NULL,
+        quota_mapping TEXT NOT NULL,
+        execution_profile TEXT NOT NULL,
+        catalog_revision TEXT NOT NULL,
+        window_key TEXT NOT NULL,
+        estimate_bp INTEGER NOT NULL,
+        charged_bp INTEGER NOT NULL,
+        settlement_status TEXT NOT NULL,
+        overrun INTEGER NOT NULL,
+        concurrent_use INTEGER NOT NULL DEFAULT 0,
+        claimed_at TEXT NOT NULL,
+        resolved_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX estimate_sample_key ON estimate_sample(workload_kind, workload_version, slice_name,"
+    " quota_mapping, execution_profile)",
+)
+
+MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = ((1, _V1), (2, _V2))
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
@@ -303,14 +347,25 @@ SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
 class Store:
-    def __init__(self, path: str | os.PathLike) -> None:
+    def __init__(self, path: str | os.PathLike, *, readonly: bool = False) -> None:
+        """`readonly` opens an existing database with SQLite `mode=ro`: no migration, no writes possible."""
         self.path = os.path.realpath(os.fspath(path))
-        self.conn = sqlite3.connect(self.path, isolation_level=None, timeout=10.0)
+        self.readonly = readonly
+        if readonly:
+            self.conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, isolation_level=None, timeout=10.0)
+        else:
+            self.conn = sqlite3.connect(self.path, isolation_level=None, timeout=10.0)
         self.conn.row_factory = sqlite3.Row
+        self._in_tx = False
+        if readonly:
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            if self.schema_version() != SCHEMA_VERSION:
+                self.conn.close()
+                raise SchemaError("database schema is not current; run a mutating command to migrate it")
+            return
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=FULL")
         self.conn.execute("PRAGMA foreign_keys=ON")
-        self._in_tx = False
         self.migrate()
 
     def close(self) -> None:
@@ -353,7 +408,10 @@ class Store:
                           (version, datetime.now(timezone.utc).isoformat()))
 
     def schema_version(self) -> int:
-        row = self.conn.execute("SELECT MAX(version) AS v FROM schema_version").fetchone()
+        try:
+            row = self.conn.execute("SELECT MAX(version) AS v FROM schema_version").fetchone()
+        except sqlite3.OperationalError:  # no schema_version table: an empty database
+            return 0
         return row["v"] or 0
 
     # --- reads
@@ -453,14 +511,14 @@ class Store:
             return None
         return observation_from_dict(json.loads(row.payload_json))
 
-    def record_decision(self, scope_id: str, now: datetime, decision: Any) -> None:
+    def record_decision(self, scope_id: str, now: datetime, decision: Any, detail: Mapping[str, Any] | None = None) -> None:
         with self.tx() as c:
             c.execute(
                 "INSERT INTO decision (scope_id, at, policy_revision, action, reasons_json, observation_id, task_id,"
-                " slice_name, next_check_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                " slice_name, next_check_at, detail_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (scope_id, iso(now), decision.policy_revision, decision.action.value,
                  dumps([r.value for r in decision.reasons]), decision.observation_id, decision.task_id,
-                 decision.slice_name, iso(decision.next_check_at)),
+                 decision.slice_name, iso(decision.next_check_at), dumps(detail) if detail is not None else None),
             )
 
     def operator_event(self, c: sqlite3.Connection, scope_id: str, now: datetime, actor: str, operation: str,
