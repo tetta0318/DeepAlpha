@@ -133,6 +133,7 @@ class QuotaObservation:
     received_mono: float
     windows: Mapping[str, WindowReading]
     credits: Mapping[str, Any] | None = None  # sanitized provider credit info, evidence only
+    evidence: Mapping[str, Any] = field(default_factory=dict)  # sanitized extras, e.g. ordinary_usage_allowed
 
     def __post_init__(self) -> None:
         require_utc(self.requested_at)

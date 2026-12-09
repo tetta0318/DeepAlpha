@@ -1,0 +1,14 @@
+{
+  "_synthetic": true,
+  "_note": "SYNTHETIC fixture modeled on the codex-cli 0.163.0 schema. Not a real account response.",
+  "_description": "Same email as account_chatgpt but another plan.",
+  "_received_at_epoch": 1800000000,
+  "response": {
+    "account": {
+      "type": "chatgpt",
+      "email": "synthetic.user@example.com",
+      "planType": "pro"
+    },
+    "requiresOpenaiAuth": true
+  }
+}

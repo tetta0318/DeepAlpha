@@ -1,0 +1,16 @@
+{
+  "binary_version": "codex-cli 0.163.0",
+  "schema_sha256": "89fe2000fd0efb67f607e6c5f619eea15e510fcace39ae247947b8343d3fff09",
+  "mapping_revision": "codex-0.163.0-r1",
+  "profiles": [],
+  "included_only_verified": false,
+  "supervised_turn_verified": false,
+  "fixture_only_scenarios": [
+    "429_rate_limit_error",
+    "missing_data",
+    "identity_drift",
+    "duplicate_events",
+    "delayed_accounting",
+    "ambiguous_dispatch"
+  ]
+}
