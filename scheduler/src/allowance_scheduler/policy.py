@@ -31,6 +31,7 @@ from .interfaces import (
     WindowState,
     delta_bp_ceil,
     require_utc,
+    same_epoch,
 )
 
 _UTC = timezone.utc
@@ -766,7 +767,7 @@ def _monitor_limits(config: PolicyConfig, baseline: QuotaObservation, latest: Qu
     wk = config.weekly_window_key
     if wk is not None:
         b, cur = baseline.windows[wk], latest.windows[wk]
-        if b.epoch_id != cur.epoch_id:
+        if not same_epoch(b.epoch_id, cur.epoch_id):
             reasons.append(MonitorReason.RESET_ATTRIBUTION_LOST)
         elif config.daily_cap_bp is not None:
             delta = max(0, delta_bp_ceil(b.used_percent, cur.used_percent))

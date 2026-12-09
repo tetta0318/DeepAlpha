@@ -45,6 +45,33 @@ def require_utc(value: datetime) -> datetime:
     return value
 
 
+# The provider's reported reset instant for one window can drift by about a
+# second between reads (observed live on codex-cli 0.163.0: 1797092109 then
+# 1797092110). Epoch identity therefore tolerates small reset differences.
+EPOCH_RESET_TOLERANCE_S = 120
+
+
+def same_epoch(a: str | None, b: str | None, tolerance_s: int = EPOCH_RESET_TOLERANCE_S) -> bool:
+    """Compare two window epoch ids.
+
+    Ids of the form ``"<limit>|<duration>|<resets_epoch_seconds>"`` match when the
+    limit and duration are equal and the reset instants differ by at most
+    ``tolerance_s``. Any other form must match exactly. Unknown (None) never matches.
+    """
+    if a is None or b is None:
+        return False
+    if a == b:
+        return True
+    pa, pb = a.split("|"), b.split("|")
+    if len(pa) != 3 or len(pb) != 3 or pa[:2] != pb[:2]:
+        return False
+    try:
+        ra, rb = int(pa[2]), int(pb[2])
+    except ValueError:
+        return False
+    return abs(ra - rb) <= tolerance_s
+
+
 # --------------------------------------------------------------------- clock
 
 

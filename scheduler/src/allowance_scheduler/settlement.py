@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Mapping
 
-from .interfaces import QuotaFailureKind, QuotaObservation, QuotaReadResult, delta_bp_ceil
+from .interfaces import QuotaFailureKind, QuotaObservation, QuotaReadResult, delta_bp_ceil, same_epoch
 from .policy import PolicyConfig
 
 
@@ -68,7 +68,7 @@ def evaluate(config: PolicyConfig, cfg: SettlementConfig, baseline: QuotaObserva
         return Verdict("wait", 0, "missing_window", base_ev)
     if b.epoch_id is None or p.epoch_id is None:
         return Verdict("wait", 0, "epoch_unknown", base_ev)
-    if b.epoch_id != p.epoch_id:
+    if not same_epoch(b.epoch_id, p.epoch_id):
         return Verdict("unsettled", 0, "epoch_changed", {**base_ev, "baseline_epoch": b.epoch_id, "post_epoch": p.epoch_id})
     delta = delta_bp_ceil(b.used_percent, p.used_percent)
     ev = {**base_ev, "before_percent": str(b.used_percent), "after_percent": str(p.used_percent), "delta_bp": delta}
