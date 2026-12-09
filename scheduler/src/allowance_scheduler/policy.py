@@ -773,3 +773,7 @@ def _monitor_limits(config: PolicyConfig, baseline: QuotaObservation, latest: Qu
             if prior_bp + delta >= config.daily_cap_bp:
                 reasons.append(MonitorReason.DAILY_CAP_REACHED)
     return reasons
+
+
+# Public alias used by the worker's monitor loop.
+monitor_observation_valid = _monitor_obs_valid

@@ -1,0 +1,91 @@
+"""Phase 2: pure meter-settlement evaluation (see docs/02-durable-queue.md, "Meter settlement")."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Mapping
+
+from .interfaces import QuotaFailureKind, QuotaObservation, QuotaReadResult, delta_bp_ceil
+from .policy import PolicyConfig
+
+
+@dataclass(frozen=True)
+class SettlementConfig:
+    deadline_s: float = 60.0  # poll window after the terminal observation
+    poll_interval_s: float = 5.0
+    # Only set when the live contract supplies affirmative evidence that a zero weekly delta
+    # after a possibly dispatched turn means "no usage". Default is the strict behaviour.
+    zero_delta_is_settlement: bool = False
+    # None: always poll to the deadline. N: settle early after N consecutive identical positive readings.
+    early_settle_stable_reads: int | None = None
+
+    def __post_init__(self) -> None:
+        if not self.deadline_s >= 0 or not self.poll_interval_s > 0:
+            raise ValueError("deadline must be >= 0 and poll interval > 0")
+        if self.early_settle_stable_reads is not None and self.early_settle_stable_reads < 1:
+            raise ValueError("early_settle_stable_reads must be >= 1")
+
+
+@dataclass(frozen=True)
+class Verdict:
+    kind: str  # charge | unavailable | wait | unsettled
+    charged_bp: int = 0
+    reason: str = ""
+    evidence: Mapping[str, Any] = field(default_factory=dict)
+
+
+_FINAL_FAILURES = {QuotaFailureKind.IDENTITY_CHANGED, QuotaFailureKind.MAPPING_MISMATCH}
+
+
+def evaluate(config: PolicyConfig, cfg: SettlementConfig, baseline: QuotaObservation | None,
+             result: QuotaReadResult, terminal_at: datetime) -> Verdict:
+    """Judge one post-turn reading against the pre-dispatch baseline."""
+    wk = config.weekly_window_key
+    base_ev: dict[str, Any] = {
+        "baseline_observation_id": baseline.observation_id if baseline else None,
+        # Whole-account deltas can include manual usage: never auto-reduce estimates from them.
+        "suitable_for_estimate_reduction": False,
+    }
+    if wk is None:
+        return Verdict("unavailable", 0, "no_weekly_window", {
+            **base_ev, "post_observation_id": getattr(result, "observation_id", None),
+            "note": "no weekly window and no daily cap: charge unavailable"})
+    if not hasattr(result, "windows"):
+        if result.kind in _FINAL_FAILURES:  # type: ignore[union-attr]
+            return Verdict("unsettled", 0, "scope_changed", {**base_ev, "failure": result.kind.value})  # type: ignore[union-attr]
+        return Verdict("wait", 0, f"read_failed:{result.kind.value}", base_ev)  # type: ignore[union-attr]
+    obs: QuotaObservation = result  # type: ignore[assignment]
+    base_ev["post_observation_id"] = obs.observation_id
+    if obs.scope_id != config.scope_id or obs.mapping_revision != config.mapping_revision:
+        return Verdict("unsettled", 0, "scope_changed", base_ev)
+    if baseline is None or wk not in baseline.windows:
+        return Verdict("unsettled", 0, "baseline_missing", base_ev)
+    if obs.requested_at < terminal_at:
+        return Verdict("wait", 0, "stale_reading", base_ev)
+    b, p = baseline.windows[wk], obs.windows.get(wk)
+    if p is None:
+        return Verdict("wait", 0, "missing_window", base_ev)
+    if b.epoch_id is None or p.epoch_id is None:
+        return Verdict("wait", 0, "epoch_unknown", base_ev)
+    if b.epoch_id != p.epoch_id:
+        return Verdict("unsettled", 0, "epoch_changed", {**base_ev, "baseline_epoch": b.epoch_id, "post_epoch": p.epoch_id})
+    delta = delta_bp_ceil(b.used_percent, p.used_percent)
+    ev = {**base_ev, "before_percent": str(b.used_percent), "after_percent": str(p.used_percent), "delta_bp": delta}
+    if delta > 0:
+        return Verdict("charge", delta, "same_epoch_delta", ev)
+    if delta == 0:
+        if cfg.zero_delta_is_settlement:
+            return Verdict("charge", 0, "zero_delta_affirmative", ev)
+        return Verdict("wait", 0, "zero_delta", ev)
+    return Verdict("wait", 0, "regressed", ev)
+
+
+_FINAL_REASON = {"zero_delta": "ambiguous_zero_delta", "regressed": "ambiguous_regressed"}
+
+
+def finalize_at_deadline(v: Verdict) -> Verdict:
+    """A still-waiting verdict at the settlement deadline leaves the attempt unsettled."""
+    if v.kind != "wait":
+        return v
+    return Verdict("unsettled", 0, _FINAL_REASON.get(v.reason, f"unsettled:{v.reason}"), v.evidence)
