@@ -43,13 +43,21 @@ def test_default_status_disables_with_all_reasons():
             c.INCLUDED_ONLY_UNVERIFIED, c.SUPERVISED_TURN_UNVERIFIED} <= set(g.reasons)
 
 
-def test_shipped_status_file_keeps_live_dispatch_disabled():
+def test_shipped_status_file_pins_the_verified_contract():
     status = c.load_status(CONTRACT_DIR / "status.json")
     assert status.binary_version == "codex-cli 0.163.0"
-    assert not status.included_only_verified
-    g = gate(status)
-    assert not g.allowed
-    assert c.INCLUDED_ONLY_UNVERIFIED in g.reasons
+    assert status.included_only_verified and status.supervised_turn_verified
+    verified_profile = c.ExecutionProfile("gpt-6.1-terra", "low", "default")
+    ok = c.live_dispatch_allowed(status, status.binary_version, status.schema_sha256, verified_profile, True,
+                                 observed_mapping_revision=status.mapping_revision)
+    assert ok.allowed
+    other = c.live_dispatch_allowed(status, status.binary_version, status.schema_sha256,
+                                    c.ExecutionProfile("gpt-6.1-terra", "high", "default"), True,
+                                    observed_mapping_revision=status.mapping_revision)
+    assert not other.allowed and c.PROFILE_UNVERIFIED in other.reasons
+    drift = c.live_dispatch_allowed(status, "codex-cli 0.164.0", status.schema_sha256, verified_profile, True,
+                                    observed_mapping_revision=status.mapping_revision)
+    assert not drift.allowed
 
 
 @pytest.mark.parametrize("override,reason", [

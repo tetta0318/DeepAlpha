@@ -1,6 +1,6 @@
 # Codex usage contract: evidence record
 
-Status: Phase 0 code and fixtures are in place. A live read-only probe (P0.1) passed on 2026-12-09 and pinned the binary, schema digest and quota mapping. A supervised document-synthesis turn passed on 2026-12-10 (JST) with profile `gpt-6.1-terra` / `low` / `default`. Included-only eligibility (step 5) is not verified, so live dispatch stays disabled (P0.4). Only an operator who has real sanitized evidence below may change a flag in `status.json`.
+Status: Phase 0 code and fixtures are in place. A live read-only probe (P0.1) passed on 2026-12-09 and pinned the binary, schema digest and quota mapping. A supervised document-synthesis turn passed on 2026-12-10 (JST) with profile `gpt-6.1-terra` / `low` / `default`. Included-only eligibility (step 5) was confirmed on 2026-12-10, so the recorded contract gate passes for the pinned binary, schema, mapping and profile. Each run still refuses on a live `ordinaryUsageAllowed` that is not true, on identity drift, and on stale or missing observations. Only an operator who has real sanitized evidence below may change a flag in `status.json`.
 
 ## Version matrix
 
@@ -39,7 +39,7 @@ Methods used: `initialize`, `initialized`, `account/read`, `account/rateLimits/r
 | 4f | Delayed accounting | 4 | fixture-only (Phase 3) | |
 | 4g | Ambiguous dispatch | 4 | fixture-only (Phase 3) | |
 | 5a | Can the environment prevent spending credits or overage; manual-use headroom changes | 5 | pending-live | |
-| 5b | Included-only gating, including auto-reload, credit balance, overage, banked resets | 5 | pending-live; live runner stays closed until verified | |
+| 5b | Included-only gating, including auto-reload, credit balance, overage, banked resets | 5 | verified (owner attestation plus live reads; see "Included-only eligibility") | |
 | 5c | `ordinaryUsageAllowed` null/false handling | 5 | fixture-only (null is recorded, never treated as allowed) | `rate_limits_ordinary_*` |
 
 ## Live read 2026-12-09
@@ -63,6 +63,13 @@ Run with `python -m allowance_scheduler.live run --supervised-run --confirm-live
 3. Model `gpt-6.1-terra`, effort `low`, service tier `default`: the turn completed in about 10 s. `turn/start` was accepted and correlated, and the result validated and was written as a verified artifact. The short window moved 57 → 58 % in the first read after the turn (about 10 s). The weekly window stayed at 20 % for the whole 60 s settlement window. Settlement correctly stopped at `ambiguous_zero_delta`. The attempt was reconciled with a 100 bp charge, the upper bound of an unseen weekly delta at integer precision, and the task succeeded.
 
 Findings: metering reflects within seconds; a small turn is below weekly integer precision, so the strict zero-delta rule needs an operator reconcile after almost every small turn. This is an open policy decision.
+
+## Included-only eligibility 2026-12-10 (JST)
+
+- The account owner confirmed in ChatGPT settings that credit auto-reload is off and the credit balance is 0.
+- Live reads agree: `ordinaryUsageAllowed` true, `credits.hasCredits` false, `unlimited` false.
+- The account holds rate-limit reset credits. They are applied only through an explicit `account/rateLimitResetCredit/consume` call. The adapter's method allowlist (`codex_executor.ALLOWED_METHODS`) cannot send it, and `FORBIDDEN_PREFIXES` blocks it.
+- Revalidate after any plan, billing or credit change: set `included_only_verified` back to false until rechecked.
 
 ## Running the probe
 

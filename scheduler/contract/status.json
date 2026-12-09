@@ -10,7 +10,7 @@
       "verified": true
     }
   ],
-  "included_only_verified": false,
+  "included_only_verified": true,
   "supervised_turn_verified": true,
   "fixture_only_scenarios": [
     "429_rate_limit_error",
