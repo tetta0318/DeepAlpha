@@ -2,7 +2,7 @@
 
 状態：提案。Phase 4 と「時間帯の制約」（01-quota-policy.md）のマージ後に着手する。
 
-この段階は 2 部に分ける。A 部（R1〜R9）は動作を変えない構成の整理、B 部（R10〜R13）は実行時の無駄を減らす変更で、動作が変わる。B 部は A 部の後に、別の受入条件で検証する。
+この段階は 3 部に分ける。A 部（R1〜R9）は動作を変えない構成の整理、C 部（R14〜R17）は独立したリポジトリ Gleaner への分離と改名、B 部（R10〜R13）は実行時の無駄を減らす変更で、動作が変わる。順序は A 部、C 部、B 部とし、B 部は Gleaner のリポジトリで行う。
 
 Phase 0〜4 で機能はそろったが、実装を段階ごとに足したため、責務の境界がファイル構成に表れていない。この段階では**動作を一切変えずに**構成を整理し、次の変更を安全かつ小さく行えるようにする。
 
@@ -233,6 +233,38 @@ class EpochId:
 - 変わる点：なし（結果は同じで、速さとメモリ使用量だけが変わる）。ただしスキーマ移行を伴うため B 部で検証する
 
 
+## C 部　独立したリポジトリ Gleaner への分離
+
+2026-12-10 に決定。スケジューラは DeepAlpha から切り離し、別のリポジトリ・別のプロジェクト **Gleaner**（落ち穂拾い：余った利用枠を拾って使う）とする。A 部のマージ後、B 部より先に行う。
+
+理由：
+
+- 自分自身を書き換えられる構成をなくす。現在はスケジューラが DeepAlpha のソースから直接動き、`deepalpha-dev` のタスクが同じリポジトリを変更できる。分離後は、確認済みの版を固定してインストールしたものだけを動かし、監視対象のタスクが安全のための仕組みを変えられないようにする
+- 移植できる部品として独立させる。DeepAlpha 固有のもの（`deepalpha_profile()`、`DeepAlphaDevWorkload`、設定の検証にある `"deepalpha-dev"`）を本体から外し、汎用のリポジトリ開発ワークロードと設定ファイルで表す
+
+### R14　履歴ごとの切り出し
+
+- `git subtree split --prefix=scheduler` で `scheduler/` の履歴を切り出し、`/Users/tetta/IdeaProjects/gleaner` に新しいリポジトリを作る。GitHub には tetta0318 の非公開リポジトリとして push する
+- DeepAlpha からは `scheduler/` を削除し、README に Gleaner の場所と、DeepAlpha での使い方（インストールする版、設定ファイル）を書く
+- Gleaner のリポジトリには、DeepAlpha と同じ開発の進め方とトークン消費のルールを持つ `AGENTS.md` と、`ARCHITECTURE.md` を置く
+
+### R15　名前の統一
+
+- パッケージ名 `allowance_scheduler` → `gleaner`、配布名 `allowance-scheduler` → `gleaner`、コマンド `scheduler` → `gleaner`
+- 環境変数 `SCHED_*` → `GLEANER_*`。互換のための旧名の受け付けはしない（まだ本番運用前のため）
+- 保存形式（DB のスキーマ、`contract/status.json`）、理由コード、受入条件の ID は変えない
+
+### R16　DeepAlpha 固有部分の除去
+
+- `deepalpha_profile()` を本体から除き、同じ値を DeepAlpha 側の設定ファイル（例：`DeepAlpha/config/gleaner.json`）に移す。本体には、設定ファイルがないときの保守的な既定値だけを残す
+- `DeepAlphaDevWorkload` を、どのリポジトリにも使える `repo-dev` ワークロードに一般化する。対象のリポジトリ、作業ブランチの命名、検証コマンドは設定で与える
+- 本体のコード・テスト・文書に `deepalpha` という語が残らないことをテストで確かめる（DeepAlpha 側の設定例を除く）
+
+### R17　固定した版での運用
+
+- 運用では、Gleaner のタグ付きの版を専用の仮想環境に通常インストール（編集可能インストールではない）して動かす。ソースの作業ツリーから直接動かさない
+- `repo-dev` のタスクは、Gleaner 自身のリポジトリと、Gleaner の設定・状態ファイルの置き場所を対象にできない。登録時と実行直前に確かめ、該当すれば `repo_not_allowed` で拒否する
+
 ## 進め方
 
 1. Luna（実装担当）が A 部（R1〜R9）を作業ブランチで実施する。途中でテストが落ちた状態のままコミットしない。B 部（R10〜R13）は A 部のマージ後に別のブランチで行う
@@ -259,6 +291,10 @@ class EpochId:
 - **RF.13**（B 部）同じ判断が続いても判断記録の行数が増えない。圧縮前後で metrics の結果が一致する。`maintenance prune` は参照されている記録を削除しない
 - **RF.14**（B 部）タスク 10,000 件・判断記録 100,000 行の模擬データで、1 回の評価（`step`）と `status --metrics` の時間が、索引の追加前より短い。結果は追加前と一致する
 - **RF.15** 入口は `scheduler` コマンドだけになる。`scheduler live` と `scheduler probe` は、移行前の `live.py`・`probe.py` と同じ確認（契約ゲート、`--confirm-live` がなければ何も始めない、読み取り専用の probe）を行う
+- **RF.16**（C 部）Gleaner のリポジトリで、切り出す前と同じテストがすべて通る。`git log` で `scheduler/` 時代の履歴をたどれる。DeepAlpha には `scheduler/` が残らない
+- **RF.17**（C 部）本体のコード・テスト・文書に `allowance_scheduler`、`SCHED_`、`deepalpha`（設定例を除く）が残らない。コマンドは `gleaner` だけになる
+- **RF.18**（C 部）`repo-dev` のタスクが Gleaner 自身のリポジトリや状態ファイルの置き場所を対象にすると、登録時と実行直前の両方で `repo_not_allowed` で拒否される
+- **RF.19**（C 部）運用手順（OPERATIONS.md）が、タグ付きの版を通常インストールして動かす手順になっている。作業ツリーのソースを書き換えても、動いている Gleaner の動作は変わらない
 
 ## リスクと対策
 
