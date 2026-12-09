@@ -267,6 +267,8 @@ class EpochId:
 
 ## 進め方
 
+C 部と B 部は、[タスク票](tasks/README.md) に分けてある。実装担当は票と共通事項だけを読んで着手する。
+
 1. Luna（実装担当）が A 部（R1〜R9）を作業ブランチで実施する。途中でテストが落ちた状態のままコミットしない。B 部（R10〜R13）は A 部のマージ後に別のブランチで行う
 2. Sol（検証担当）が、変更前の main と変更後の候補で、全テストに加えて次を比較する
    - 同じ模擬シナリオでの `scheduler status --json` の出力
@@ -292,7 +294,7 @@ class EpochId:
 - **RF.14**（B 部）タスク 10,000 件・判断記録 100,000 行の模擬データで、1 回の評価（`step`）と `status --metrics` の時間が、索引の追加前より短い。結果は追加前と一致する
 - **RF.15** 入口は `scheduler` コマンドだけになる。`scheduler live` と `scheduler probe` は、移行前の `live.py`・`probe.py` と同じ確認（契約ゲート、`--confirm-live` がなければ何も始めない、読み取り専用の probe）を行う
 - **RF.16**（C 部）Gleaner のリポジトリで、切り出す前と同じテストがすべて通る。`git log` で `scheduler/` 時代の履歴をたどれる。DeepAlpha には `scheduler/` が残らない
-- **RF.17**（C 部）本体のコード・テスト・文書に `allowance_scheduler`、`SCHED_`、`deepalpha`（設定例を除く）が残らない。コマンドは `gleaner` だけになる
+- **RF.17**（C 部）コードとテストに `allowance_scheduler`、`SCHED_`、`deepalpha` が残らない（設定例の `examples/` を除く。名前の検査テストで確かめる）。文書は経緯の説明を除いて新しい名前を使う。コマンドは `gleaner` だけになる
 - **RF.18**（C 部）`repo-dev` のタスクが Gleaner 自身のリポジトリや状態ファイルの置き場所を対象にすると、登録時と実行直前の両方で `repo_not_allowed` で拒否される
 - **RF.19**（C 部）運用手順（OPERATIONS.md）が、タグ付きの版を通常インストールして動かす手順になっている。作業ツリーのソースを書き換えても、動いている Gleaner の動作は変わらない
 
