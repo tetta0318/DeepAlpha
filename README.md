@@ -17,7 +17,8 @@
 ## 設計資料
 
 - [全体基本設計 v0.2](docs/project_design_v02.md)：現在の目的、段階、構成、導入順
-- [スケジューラ基本設計](docs/scheduler_design.md)：利用枠判定、待機・再開、受入条件
+- [移植可能なスケジューラの設計](scheduler/README.md)：設計順、コンポーネント境界、段階別の仕様と受入条件
+- [スケジューラ基本設計](docs/scheduler_design.md)：DeepAlpha の初期運用案
 - [初期設計 v0.1](docs/project_design%20%281%29.md)：市場調査基盤の詳細案
 - [会話のまとめ](docs/conversation_summary%20%281%29.md)：検討の背景と未決事項
 
@@ -36,6 +37,7 @@
 ```text
 DeepAlpha/
 ├── README.md
+├── scheduler/            # 独立したスケジューラの設計と実装予定地
 ├── docs/                 # 設計資料・調査記録
 │   ├── project_design_v02.md
 │   ├── scheduler_design.md
