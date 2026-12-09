@@ -636,17 +636,14 @@ def test_run_clears_a_stopped_flag_left_by_a_killed_worker_and_dispatches(tmp_pa
     cli, root = make(tmp_path)
     cli.json("enqueue", str(task_json(root, "a")))
     env = {**os.environ, "PYTHONPATH": SRC}
-    proc = subprocess.Popen([sys.executable, "-m", "allowance_scheduler.cli", "--config", str(cli.config), "--json", "run"],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, cwd=str(tmp_path))
-    try:
-        proc.stdout.readline()
-        _set_stopped(root)
-        proc.kill()
-        proc.wait(timeout=10)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-    _set_stopped(root)  # the flag survives the kill
+    # Drain the queue in a separate worker process first so no attempt is left mid-flight.
+    # Killing it during a turn would make the next `run --once` spend its single step on
+    # recovering that attempt (correct behaviour, but it made this test racy).
+    proc = subprocess.run([sys.executable, "-m", "allowance_scheduler.cli", "--config", str(cli.config), "--json",
+                           "run", "--exit-when-empty"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=str(tmp_path), timeout=60)
+    assert proc.returncode == 0
+    _set_stopped(root)  # what a worker killed after its stop watcher fired leaves behind
     cli.json("enqueue", str(task_json(root, "b")))
     assert "stopped" in cli.json("run", "--dry-run")[1]["reasons"]
     code, ev = cli.events("run", "--once")
