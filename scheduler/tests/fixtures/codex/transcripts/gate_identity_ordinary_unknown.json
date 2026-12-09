@@ -1,0 +1,18 @@
+{
+  "_synthetic": true,
+  "_note": "SYNTHETIC transcript modeled on the codex-cli 0.163.0 schema. Not a real session.",
+  "_description": "account/read only, for the live gate helper.",
+  "steps": [
+    {
+      "expect": "account/read",
+      "reply": [
+        {
+          "id": "$id",
+          "result": {
+            "$fixture": "account_chatgpt"
+          }
+        }
+      ]
+    }
+  ]
+}

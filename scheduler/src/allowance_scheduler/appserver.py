@@ -11,7 +11,8 @@ Design points:
 - `Transport` is a tiny abstraction so tests use an in-memory fake.
 - A single background reader thread dispatches responses by id, queues
   notifications, and hands server-initiated requests to a responder thread that
-  declines them, so the reader never blocks on a write.
+  answers them through an optional pluggable handler (default: decline), so the reader
+  never blocks on a write.
 - stdout is the protocol; stderr is drained into a bounded buffer and is never
   parsed as protocol.
 - Oversized lines are fatal (framing is lost); malformed lines are counted and
@@ -43,6 +44,14 @@ class AppServerError(Exception):
 
 class TransportClosed(AppServerError):
     """The connection ended or the client was closed."""
+
+
+class SendFailed(TransportClosed):
+    """The request was definitely not written (closed client, write error, or size bound).
+
+    A plain `TransportClosed` from `request()` means the write may have happened and the
+    connection ended before a response arrived.
+    """
 
 
 class RpcTimeout(AppServerError):
@@ -221,6 +230,11 @@ class Notification:
     params: Any = None
 
 
+# A server-request handler maps (method, params) to a JSON-RPC `result` object, or returns None
+# to decline with the default error. It runs on the responder thread, never on the reader.
+ServerRequestHandler = Callable[[str, Any], "Mapping[str, Any] | None"]
+
+
 class _Pending:
     __slots__ = ("event", "response")
 
@@ -236,8 +250,10 @@ class AppServerClient:
         *,
         max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
         notification_queue_size: int = DEFAULT_NOTIFICATION_QUEUE,
+        server_request_handler: ServerRequestHandler | None = None,
     ) -> None:
         self._transport = transport
+        self._server_request_handler = server_request_handler
         self._max = max_message_bytes
         self._ids = itertools.count(1)
         self._pending: dict[Any, _Pending] = {}
@@ -251,6 +267,7 @@ class AppServerClient:
         self.dropped_notifications = 0
         self.unmatched_responses = 0
         self.declined_requests: list[str] = []  # method names only
+        self.handled_requests: list[str] = []  # method names answered by the handler
         self._reader = threading.Thread(target=self._read_loop, name="appserver-reader", daemon=True)
         self._responder = threading.Thread(target=self._respond_loop, name="appserver-responder", daemon=True)
         self._reader.start()
@@ -261,7 +278,7 @@ class AppServerClient:
     def request(self, method: str, params: Any = None, timeout: float = 10.0) -> Any:
         """Send a request and return its `result`. Raises RpcError, RpcTimeout, TransportClosed."""
         if self._closed.is_set():
-            raise TransportClosed(str(self._fatal) if self._fatal else "client closed")
+            raise SendFailed(str(self._fatal) if self._fatal else "client closed")
         request_id = next(self._ids)
         pending = _Pending()
         with self._lock:
@@ -273,7 +290,7 @@ class AppServerClient:
             self._send(message)
         except OSError as exc:
             self._forget(request_id)
-            raise TransportClosed(f"send failed: {type(exc).__name__}") from exc
+            raise SendFailed(f"send failed: {type(exc).__name__}") from exc
         if not pending.event.wait(timeout):
             self._forget(request_id)
             if pending.response is None:  # re-check: a response may have raced the timeout
@@ -321,6 +338,10 @@ class AppServerClient:
             self._notifications.put(_EOF)  # keep waking other consumers
             return None
         return item  # type: ignore[return-value]
+
+    def set_server_request_handler(self, handler: ServerRequestHandler | None) -> None:
+        """Install (or remove) the policy that answers server-initiated requests. Default: decline."""
+        self._server_request_handler = handler
 
     def subscribe(self, callback: Callable[[Notification], None]) -> None:
         """Also deliver notifications to `callback` on the reader thread (must not block)."""
@@ -419,14 +440,24 @@ class AppServerClient:
             item = self._responder_queue.get()
             if item is _EOF:
                 return
-            method = item.get("method")
-            self.declined_requests.append(str(method))
-            reply = {
-                "id": item["id"],
-                "error": {"code": METHOD_NOT_FOUND, "message": "client does not handle server requests"},
-            }
+            method = str(item.get("method"))
+            result: Mapping[str, Any] | None = None
+            handler = self._server_request_handler
+            if handler is not None:
+                try:
+                    result = handler(method, item.get("params"))
+                except Exception:  # noqa: BLE001 - a broken policy must fail closed (decline)
+                    result = None
+            if result is not None:
+                self.handled_requests.append(method)
+                reply: dict[str, Any] = {"id": item["id"], "result": dict(result)}
+            else:
+                self.declined_requests.append(method)
+                reply = {
+                    "id": item["id"],
+                    "error": {"code": METHOD_NOT_FOUND, "message": "client does not handle server requests"},
+                }
             try:
                 self._send(reply)
             except OSError:
                 pass
-

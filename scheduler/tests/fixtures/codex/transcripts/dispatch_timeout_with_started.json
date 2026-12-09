@@ -1,0 +1,61 @@
+{
+  "_synthetic": true,
+  "_note": "SYNTHETIC transcript modeled on the codex-cli 0.163.0 schema. Not a real session.",
+  "_description": "No turn/start response, but a correlated turn/started notification.",
+  "steps": [
+    {
+      "expect": "thread/start",
+      "reply": [
+        {
+          "id": "$id",
+          "result": {
+            "approvalPolicy": "never",
+            "approvalsReviewer": "user",
+            "cwd": "$workspace",
+            "model": "gpt-synthetic",
+            "modelProvider": "openai",
+            "sandbox": {
+              "type": "readOnly"
+            },
+            "thread": {
+              "id": "019b0000-0000-7000-8000-000000000001",
+              "cliVersion": "0.163.0",
+              "createdAt": 1800000000,
+              "cwd": "$workspace",
+              "ephemeral": false,
+              "modelProvider": "openai",
+              "preview": "",
+              "projectId": null,
+              "sessionId": "sess-1",
+              "source": "appServer",
+              "status": {
+                "type": "idle"
+              },
+              "turns": [],
+              "updatedAt": 1800000000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "expect": "turn/start",
+      "reply": [
+        {
+          "method": "turn/started",
+          "params": {
+            "threadId": "019b0000-0000-7000-8000-000000000001",
+            "turn": {
+              "id": "019b0000-0000-7000-8000-0000000000a2",
+              "items": [],
+              "status": "inProgress",
+              "error": null,
+              "startedAt": 1800000001,
+              "completedAt": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

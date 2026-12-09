@@ -1,0 +1,18 @@
+{
+  "_synthetic": true,
+  "_note": "SYNTHETIC transcript modeled on the codex-cli 0.163.0 schema. Not a real session.",
+  "_description": "Account differs from the pinned identity; no rate-limit read may follow.",
+  "steps": [
+    {
+      "expect": "account/read",
+      "reply": [
+        {
+          "id": "$id",
+          "result": {
+            "$fixture": "account_changed_identity"
+          }
+        }
+      ]
+    }
+  ]
+}

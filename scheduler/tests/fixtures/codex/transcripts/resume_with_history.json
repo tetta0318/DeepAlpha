@@ -1,0 +1,118 @@
+{
+  "_synthetic": true,
+  "_note": "SYNTHETIC transcript modeled on the codex-cli 0.163.0 schema. Not a real session.",
+  "_description": "thread/resume then a two-page turn list gives the baseline of known turn ids.",
+  "steps": [
+    {
+      "expect": "thread/resume",
+      "reply": [
+        {
+          "id": "$id",
+          "result": {
+            "approvalPolicy": "never",
+            "approvalsReviewer": "user",
+            "cwd": "$workspace",
+            "model": "gpt-synthetic",
+            "modelProvider": "openai",
+            "sandbox": {
+              "type": "readOnly"
+            },
+            "thread": {
+              "id": "019b0000-0000-7000-8000-000000000001",
+              "cliVersion": "0.163.0",
+              "createdAt": 1800000000,
+              "cwd": "$workspace",
+              "ephemeral": false,
+              "modelProvider": "openai",
+              "preview": "",
+              "projectId": null,
+              "sessionId": "sess-1",
+              "source": "appServer",
+              "status": {
+                "type": "idle"
+              },
+              "turns": [],
+              "updatedAt": 1800000000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "expect": "thread/turns/list",
+      "reply": [
+        {
+          "id": "$id",
+          "result": {
+            "data": [
+              {
+                "id": "019b0000-0000-7000-8000-0000000000a1",
+                "items": [],
+                "status": "completed",
+                "error": null,
+                "startedAt": 1800000001,
+                "completedAt": 1800000009
+              }
+            ],
+            "nextCursor": "c1",
+            "backwardsCursor": null
+          }
+        }
+      ]
+    },
+    {
+      "expect": "thread/turns/list",
+      "reply": [
+        {
+          "id": "$id",
+          "result": {
+            "data": [
+              {
+                "id": "019b0000-0000-7000-8000-0000000000a0",
+                "items": [],
+                "status": "completed",
+                "error": null,
+                "startedAt": 1800000001,
+                "completedAt": 1800000009
+              }
+            ],
+            "nextCursor": null,
+            "backwardsCursor": null
+          }
+        }
+      ]
+    },
+    {
+      "expect": "turn/start",
+      "reply": [
+        {
+          "method": "turn/started",
+          "params": {
+            "threadId": "019b0000-0000-7000-8000-000000000001",
+            "turn": {
+              "id": "019b0000-0000-7000-8000-0000000000a2",
+              "items": [],
+              "status": "inProgress",
+              "error": null,
+              "startedAt": 1800000001,
+              "completedAt": null
+            }
+          }
+        },
+        {
+          "id": "$id",
+          "result": {
+            "turn": {
+              "id": "019b0000-0000-7000-8000-0000000000a2",
+              "items": [],
+              "status": "inProgress",
+              "error": null,
+              "startedAt": 1800000001,
+              "completedAt": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

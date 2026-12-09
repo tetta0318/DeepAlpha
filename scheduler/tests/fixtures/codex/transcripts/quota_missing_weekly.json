@@ -1,0 +1,29 @@
+{
+  "_synthetic": true,
+  "_note": "SYNTHETIC transcript modeled on the codex-cli 0.163.0 schema. Not a real session.",
+  "_description": "Weekly window absent from the bucket.",
+  "steps": [
+    {
+      "expect": "account/read",
+      "reply": [
+        {
+          "id": "$id",
+          "result": {
+            "$fixture": "account_chatgpt"
+          }
+        }
+      ]
+    },
+    {
+      "expect": "account/rateLimits/read",
+      "reply": [
+        {
+          "id": "$id",
+          "result": {
+            "$fixture": "rate_limits_missing_weekly"
+          }
+        }
+      ]
+    }
+  ]
+}
