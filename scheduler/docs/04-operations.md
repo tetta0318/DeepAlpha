@@ -1,31 +1,31 @@
-# Phase 4. Deployment, utilization, and portability
+# フェーズ4．デプロイ、利用率、移植性
 
-## CLI and runtime
+## CLI とランタイム
 
-Install the package from its directory. Use explicit config, state, and artifact paths. The initial target is a single POSIX host and a local filesystem that supports the database and process lock semantics. An instance operates on one allowance scope, and projects sharing that scope submit to that instance. Run the worker in the foreground under an operator-selected process supervisor after acceptance. The supervisor may restart the process. It does not bypass recovery or pause state.
+パッケージは、そのディレクトリからインストールする。設定、状態、成果物のパスは明示する。最初の対象は、単一の POSIX ホストと、データベースとプロセスロックの意味論をサポートするローカルファイルシステムである。1つのインスタンスは、1つの利用枠スコープ（scope）で動作し、そのスコープを共有するプロジェクトは、そのインスタンスに提出する。受け入れの後は、運用者（operator）が選んだプロセスのスーパーバイザの下で、ワーカーをフォアグラウンドで実行する。スーパーバイザはプロセスを再起動してよいが、復旧や一時停止の状態を迂回してはならない。
 
-| Command | Behavior |
+| コマンド | 動作 |
 | --- | --- |
-| `scheduler enqueue <task.json>` | Validate, insert idempotently, and wake the worker |
-| `scheduler status` | Read persisted task/attempt states, reasons and next check, source age, dated charge, cap, reserves and outstanding settlement |
-| `scheduler run --dry-run` | Evaluate using fixtures or explicitly selected read-only quota reads. No live turn, reservation, charge or task-state mutation |
-| `scheduler run --once` | Dispatch at most one eligible attempt and settle or record unresolved state before exit |
-| `scheduler run` | Continue dispatching and reassessing until stopped |
-| `scheduler pause` / `resume` | Persist the requested admission control and wake the worker. Pause permits active settlement. Resume still requires account and quota checks |
-| `scheduler cancel <task-id>` | Terminalize waiting work or persist an interruption request for an active turn. Final state follows verified outcome and settlement |
-| `scheduler reconcile <attempt-id>` | Record operator evidence and resolve the named outstanding attempt as specified in Phase 2 |
+| `scheduler enqueue <task.json>` | 検証し、冪等に挿入し、ワーカーを起こす |
+| `scheduler status` | 永続化されたタスクと試行（attempt）の状態、理由と次の確認、情報源の経過時間、日付ごとの消費額、上限、予約、未解決の精算を読み取る |
+| `scheduler run --dry-run` | フィクスチャ、または明示的に選んだ読み取り専用の利用枠の読み取りを使って評価する。実際のターン、予約、消費額の計上、タスク状態の変更は行わない |
+| `scheduler run --once` | 適格な試行を最大1件送信し、終了前に精算するか、未解決の状態を記録する |
+| `scheduler run` | 停止されるまで、送信と再評価を続ける |
+| `scheduler pause` / `resume` | 要求された開始判定の制御を永続化し、ワーカーを起こす。一時停止中も、アクティブな試行の精算は許可する。再開しても、アカウントと利用枠の確認は必要である |
+| `scheduler cancel <task-id>` | 待機中の作業を終端状態にするか、アクティブなターンへの中断要求を永続化する。最終状態は、検証済みの結果と精算に従う |
+| `scheduler reconcile <attempt-id>` | 運用者の証跡を記録し、フェーズ2の規定どおり、指定した未解決の試行を解決する |
 
-Provide consistent machine-readable output for decisions and machine-stable reason codes. Distinguish empty queue, dependencies or retry time, paused, disallowed day, insufficient quota by window, invalid readings, unverified included-only setup, and unresolved attempt. Store policy revision with admission and status data. A policy change is validated and persisted before it applies. Changing scope identity, window mapping, or policy timezone requires an idle migration with a documented ledger cutover, or a new independently verified instance. Requests to claim must reject obsolete policy revisions. On process shutdown stop new admissions, request interruption if a turn is active, and persist what is known before exit. Restart must remain correct even if the worker is killed first.
+判断には一貫した機械可読の出力を、理由には機械的に安定した理由コードを提供する。次を区別する。キューが空、依存または再試行時刻、一時停止、許可されない日、枠ごとの利用枠の不足、無効な読み取り、契約に含まれる利用枠のみの構成が未検証、未解決の試行。ポリシー版（policy revision）は、開始判定とステータスのデータとともに保存する。ポリシーの変更は、適用される前に検証して永続化する。スコープの識別、枠のマッピング、ポリシーのタイムゾーンを変更するには、台帳の切り替えを文書化したうえでのアイドル時のマイグレーション、または独立して検証した新しいインスタンスが必要である。確保（claim）のリクエストは、古いポリシー版を拒否しなければならない。プロセスのシャットダウン時は、新たな開始判定を止め、ターンがアクティブなら中断を要求し、分かっていることを永続化してから終了する。ワーカーが先に強制終了されても、再起動後の動作は正しくなければならない。
 
-## Measuring and improving use of available allowance
+## 利用可能な利用枠の使用の計測と改善
 
-Measure completed tasks, validated checkpoints, failures, time with runnable work and a fitting observed budget, skipped candidates and blocking reasons, reserve crossings, unresolved settlements, and observed allowance left before reset. Track provider or ledger accuracy limitations separately so time blocked by stale readings is visible. Select tasks by the Phase 1 policy, and use smaller registered slices to reduce capacity stranded behind a large estimate. Report when the queue contains runnable tasks but every slice is too large for the observed headroom.
+次を計測する。完了したタスク、検証済みのチェックポイント、失敗、実行可能な作業があり観測した予算が収まっていた時間、スキップした候補と妨げた理由、予約の超過、未解決の精算、リセットまでに観測した残りの利用枠。プロバイダまたは台帳の精度の制約は別に追跡し、古い読み取りで妨げられた時間が見えるようにする。タスクはフェーズ1のポリシーで選び、大きな見積りの陰で滞る容量を減らすため、登録された小さいスライスを使う。キューに実行可能なタスクがあるのに、すべてのスライスが観測した余地（headroom）に対して大きすぎる場合は、それを報告する。
 
-Begin with a fixed estimate catalog keyed by workload version, slice class, quota mapping and execution profile. Save anonymized outcome aggregates and estimate overruns per key. Change estimates through a versioned catalog revision. Raise estimates when repeated overruns indicate underestimation. Evaluate suggested reductions only using enough trustworthy samples for the exact key, excluding unknown settlement, epoch changes, and known concurrent use. Replay candidate estimates on recorded or synthetic scenarios before activating them. No unattended estimate decreases in v1. Monitor acceptance should prioritize actual useful progress and time lost to dispatch or settlement as well as reserve adherence.
+固定の見積りカタログから始める。キーは、ワークロードのバージョン、スライスのクラス、利用枠のマッピング、実行プロファイルとする。匿名化した結果の集計と、キーごとの見積りの超過を保存する。見積りの変更は、版管理されたカタログの改訂で行う。繰り返し超過が起きて見積りが過小だと分かる場合は、見積りを引き上げる。引き下げの提案を評価するのは、その正確なキーについて、信頼できるサンプルが十分にある場合だけとし、精算が不明なもの、枠期間（epoch）の変化、既知の同時利用を除く。候補の見積りを有効にする前に、記録したシナリオまたは合成シナリオで再生する。v1 では、無人での見積りの引き下げは行わない。監視の受け入れでは、予約の遵守に加えて、実際に有用な進捗と、送信や精算で失われた時間を優先すべきである。
 
-## End-to-end acceptance
+## エンドツーエンドの受入条件
 
-- **P4.1** With a fake clock and fake provider, drive short-window exhaustion, replenishment, weekly exhaustion and replenishment, daily and calendar constraints, and mid-turn invalid observation. Verify useful work resumes at the first eligible reevaluation and state survives restart.
-- **P4.2** Replay a queue with an oversized high-priority task, feasible smaller work, and an aged task that becomes feasible after reset. Assert selection order and no idle interval after settlement while fresh evidence and a fitting slice are available.
-- **P4.3** Copy only `scheduler/` to a clean directory outside DeepAlpha. Install and run the fake-worker tests and one CLI smoke test from another working directory. Submit two unrelated workloads sharing one simulated allowance and prove they use one budget and produce independent artifacts.
-- **P4.4** In the verified live setup, run a supervised acceptance task and verify result, ledger, restart behavior, and reason for the subsequent decision. Enable unattended mode only after the live contract and billing prerequisites pass. Review early runs for estimate overruns, unused headroom and settlement failures before broadening the run calendar.
+- **P4.1** 偽時計と偽プロバイダで、短期枠の枯渇と補充、週間枠の枯渇と補充、日次とカレンダーの制約、ターン中の無効な観測を動かす。最初の適格な再評価で有用な作業が再開し、状態が再起動をまたいで保たれることを検証する。
+- **P4.2** 大きすぎる高優先度のタスク、実行可能な小さい作業、リセット後に実行可能になるエイジングしたタスクを含むキューを再生する。選択順序を検証し、新しい証拠と収まるスライスがある間は、精算後にアイドル期間がないことを確認する。
+- **P4.3** `scheduler/` だけを、DeepAlpha の外のクリーンなディレクトリにコピーする。別の作業ディレクトリから、インストールし、偽ワーカーのテストと CLI のスモークテストを1つ実行する。1つのシミュレーションした利用枠を共有する無関係な2つのワークロードを提出し、それらが1つの予算を使い、独立した成果物を生成することを証明する。
+- **P4.4** 検証済みの実環境の構成で、監視付きの受け入れタスクを実行し、結果、台帳、再起動時の動作、その後の判断の理由を検証する。無人モードを有効にするのは、実環境の契約と課金の前提条件を通過した後だけとする。実行カレンダーを広げる前に、初期の実行を見直し、見積りの超過、未使用の余地、精算の失敗を確認する。

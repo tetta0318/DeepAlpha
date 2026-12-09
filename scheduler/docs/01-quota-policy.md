@@ -1,43 +1,43 @@
-# Phase 1. Quota admission and wake-up
+# フェーズ1．利用枠の開始判定と起床
 
-Implement the policy as a pure decision function over a queue snapshot, durable state, a normalized observation, and time. The host first checks whether any task could run. It reads provider usage only when needed for admission, in-flight monitoring, or settlement.
+ポリシーは、キューのスナップショット、永続状態、正規化した観測、時刻を入力とする純粋な判断関数として実装する。ホストはまず、実行できるタスクがあるかどうかを確認する。プロバイダの使用量を読むのは、開始判定（admission）、実行中の監視、精算（settlement）に必要なときだけである。
 
-## Configuration
+## 設定
 
-| Setting | DeepAlpha example | All-days example |
+| 設定 | DeepAlpha の例 | 全曜日の例 |
 | --- | --- | --- |
-| Policy timezone | `Asia/Tokyo` | Explicit IANA timezone |
-| Allowed start days | Thu–Sun | All seven days |
-| Short reserve | 1000 bp | Explicit operator value |
-| Weekly reserve | 2000 bp | Explicit operator value |
-| Daily maximum | 2000 bp of the weekly allowance | `null` for no local daily cap |
-| Snapshot max age | 15 s | 15 s |
-| Idle poll when no local event is available | 5 s | 5 s |
-| Active monitor interval | 15 s | 15 s |
-| Recheck while waiting for capacity | At most 300 s | At most 300 s |
+| ポリシーのタイムゾーン | `Asia/Tokyo` | 明示した IANA タイムゾーン |
+| 開始を許可する曜日 | 木〜日 | 7日すべて |
+| 短期枠の予約（残す目標） | 1000 bp | 運用者（operator）が明示する値 |
+| 週間枠の予約（残す目標） | 2000 bp | 運用者が明示する値 |
+| 日次上限 | 週間利用枠の 2000 bp | ローカルの日次上限なしの場合は `null` |
+| スナップショットの最大経過時間 | 15 s | 15 s |
+| ローカルイベントが得られないときのアイドル時ポーリング | 5 s | 5 s |
+| 実行中の監視間隔 | 15 s | 15 s |
+| 容量待ちの間の再確認 | 最長 300 s | 最長 300 s |
 
-Times are proposed defaults. The live probe can require different values. Validate finite positive intervals, non-empty explicit allowed days, reserves in `[0,10000]`, and a positive cap at most `10000` when configured. Require explicit window mappings and reserves for every governing window. A daily cap requires a mapped weekly window. A slice estimate for each governing window is a positive integer. The estimate already includes the model/profile-specific margin. Day eligibility is checked at launch. A turn may finish after midnight. There is no daily rollover of unused allocation.
+時間の値は、提案する既定値である。実環境の probe によって、別の値が必要になることがある。検証する内容は次のとおり。間隔は有限の正の値であること。許可する曜日は明示的で空でないこと。予約は `[0,10000]` の範囲内であること。上限を設定する場合は正の値で `10000` 以下であること。支配するすべての枠について、明示的な枠のマッピングと予約を必須とする。日次上限には、マッピングされた週間枠が必要である。支配する各枠のスライス（slice）の見積りは、正の整数とする。この見積りには、モデルとプロファイルごとのマージンがすでに含まれている。曜日の適格性は、開始時に確認する。ターンは日付が変わった後に終わってもよい。日次の未使用の割り当ては繰り越さない。
 
-## Admission
+## 開始判定
 
-1. Refuse new dispatch when stopped, paused, an attempt is outstanding, scope verification failed, or the provider's durable retry deadline is in the future. Determine the local day from the claim instant, and reject launches outside configured start days. Require a queued task with all dependencies satisfied, its retry time reached, and time remaining until expiry.
-2. Use one complete, coherent quota read for the decision. Require the pinned scope and mapping, valid finite values in range, no generic blocking quota error, and both request and response within the freshness budget at commit and before the RPC write. Use monotonic elapsed time in-process. Treat usage as conservatively rounded up to bp. An observation whose reset is due must be refreshed or classified by a probe-verified idle rule. An idle representation may support admission only if the live contract establishes the available headroom. Preserve it as a distinct state without a fabricated epoch.
-3. Compute headroom for each window as `10000 - used_bp - reserve_bp`. With a daily cap, also compute `cap - charged_bp - reserved_bp` on the claim day. Choose a task only when all slice estimates fit. Equal headroom qualifies. A previously recorded charge may exceed a cap due to real usage. This blocks new admissions that day. External use is reflected in provider headroom, and outstanding ledger reservations are never ignored.
-4. Rank runnable tasks by effective priority descending, waiting timestamp ascending, task ID ascending. Effective priority is base priority in `[0,99]` plus one point per full hour since the task last became runnable. Freeze aging while ineligible and reset waiting time after dispatch. Scan in order until a slice fits. Each task defines a non-empty list of slices in preferred execution order, with a distinct bounded-work contract for each slice. Try the first fitting slice for that task. Never invent a smaller slice by lowering its estimate. If no slice fits, retain tasks and report the blocking dimensions. If a static local rule prevents every slice from ever fitting, surface that condition in status and re-evaluate on policy or task revision.
-5. Atomically claim and reserve after rechecking mutable prerequisites. Once preparation completes, refresh a stale observation and revalidate the claimed slice against the new reading, excluding that attempt's own reservation from the daily comparison. Persist the validated pre-dispatch snapshot as the settlement baseline. Recheck freshness, calendar day, policy revision, and task state immediately before dispatch. Release a definitely unsent attempt and reevaluate if any required condition fails. Once settled, reevaluate the queue immediately, so spare allowance can be used by the next fitting turn.
+1. 停止中、一時停止中、未解決（outstanding）の試行（attempt）がある、スコープ（scope）の検証が失敗した、またはプロバイダの永続的な再試行期限が未来にある場合は、新しい送信（dispatch）を拒否する。ローカルの日は確保（claim）した時刻から決定し、設定した開始曜日の外での開始を拒否する。キューにあるタスクで、すべての依存が満たされ、再試行時刻に達し、期限切れまでに時間が残っているものを必須とする。
+2. 判断には、完全で整合した1回の利用枠の読み取りを使う。固定したスコープとマッピングがあること、範囲内の有限な有効値であること、一般的な利用枠のブロッキングエラーがないこと、コミット時と RPC 書き込みの直前に、リクエストとレスポンスの両方が鮮度の予算内にあることを必須とする。プロセス内では、単調時計の経過時間を使う。使用量は、保守的に bp へ切り上げて扱う。リセットの時刻を過ぎた観測は、更新するか、probe で検証済みのアイドルのルールで分類しなければならない。アイドル表現を開始判定に使えるのは、実環境の契約が利用可能な余地（headroom）を確定している場合だけである。偽造した枠期間（epoch）は付けず、独立した状態として保持する。
+3. 各枠の余地を `10000 - used_bp - reserve_bp` で計算する。日次上限がある場合は、確保した日について `cap - charged_bp - reserved_bp` も計算する。すべてのスライスの見積りが収まるときだけ、タスクを選ぶ。余地と等しい場合は収まるものとする。過去に記録された消費額は、実際の使用により上限を超えていることがある。その場合、その日の新たな開始判定は止まる。外部での利用はプロバイダの余地に反映され、台帳（ledger）上の未解決の予約は決して無視しない。
+4. 実行可能なタスクを、実効優先度の降順、待機開始時刻の昇順、タスク ID の昇順で順位付けする。実効優先度は、`[0,99]` の基本優先度に、そのタスクが最後に実行可能になってからの満1時間ごとに1ポイントを加えたものとする。適格でない間は加点（エイジング）を止め、送信後は待機時間をリセットする。スライスが収まるまで、順にスキャンする。各タスクは、実行したい順の空でないスライスのリストを定義し、各スライスには区切られた作業の契約をそれぞれ別に持たせる。そのタスクについて、最初に収まるスライスを試す。見積りを下げて、より小さいスライスを作り出してはならない。どのスライスも収まらない場合は、タスクを保持し、妨げている次元を報告する。静的なローカルルールにより、どのスライスも収まりえない場合は、その状態をステータスに表示し、ポリシー版（policy revision）またはタスクの版が変わったときに再評価する。
+5. 変更されうる前提条件を再確認したうえで、アトミックに確保と予約を行う。準備が完了したら、古い観測を更新し、確保したスライスを新しい読み取りで再検証する。このとき、日次の比較からは、その試行自身の予約を除く。検証済みの送信前スナップショットを、精算の基準として永続化する。送信の直前に、鮮度、暦の日、ポリシー版、タスクの状態を再確認する。必要な条件が1つでも満たされなければ、確実に未送信の試行を解放し、再評価する。精算が済んだら、すぐにキューを再評価し、余った利用枠を次の収まるターンが使えるようにする。
 
-Example: short used 8800 bp with a 1000 bp reserve gives 200 bp of short headroom. Weekly used 6500 bp with a 2000 bp reserve gives 1500 bp. The daily cap is 2000 bp and 700 bp is charged, giving 1300 bp. A slice estimated at short 250 and weekly 400 waits. A lower-ranked slice estimated at short 200 and weekly 400 starts.
+例：短期枠の使用が 8800 bp で予約が 1000 bp なら、短期枠の余地は 200 bp である。週間枠の使用が 6500 bp で予約が 2000 bp なら、余地は 1500 bp である。日次上限が 2000 bp で消費が 700 bp なら、余地は 1300 bp である。見積りが短期 250、週間 400 のスライスは待機する。順位がより低く、見積りが短期 200、週間 400 のスライスは開始する。
 
-## Active policy and waiting
+## 実行中のポリシーと待機
 
-An accepted turn can use more than its estimate. During execution, check the deadline and stop request continuously using the worker loop and refresh limits periodically as configured. A fresh observation that reaches a reserve, quota exhaustion, or the daily cap (prior charges plus current attributable weekly delta) requests interruption. Snapshot errors or unknown epoch, while a turn is active, trigger a fresh read bounded by the freshness budget since the last valid observation. If no valid observation arrives by that deadline, request interruption. At a verified natural reset, request interruption if the new epoch prevents attribution. A completed turn always goes through settlement. Shared usage, reporting lag, and interruption latency limit the precision of these controls.
+受け付けたターンは、見積りを超えて使うことがある。実行中は、ワーカーループで期限と停止要求を継続的に確認し、設定に従って定期的に制限値を更新する。新しい観測が、予約、利用枠の枯渇、または日次上限（これまでの消費額に、今回の帰属可能な週間枠の差分を加えたもの）に達したら、中断を要求する。ターンの実行中にスナップショットのエラーまたは枠期間の不明が生じた場合は、最後の有効な観測からの鮮度の予算内に収まる新しい読み取りを行う。その期限までに有効な観測が得られなければ、中断を要求する。検証済みの自然リセットで、新しい枠期間のために帰属ができなくなった場合は、中断を要求する。完了したターンは、必ず精算を通す。共有された使用量、報告の遅れ、中断の遅延により、これらの制御の精度には限界がある。
 
-Return a typed decision with the policy revision, observation ID if read, chosen task and slice if applicable, blocking reasons, and next check time. Select the earliest relevant event that may change the decision: a reported reset, the next allowed local day, a task becoming due, an expiry, or a queue/control change. Compute civil date boundaries in the configured timezone, including timezone transitions. For exhausted capacity, also poll at the configured interval to catch earlier changes. Use bounded exponential backoff with jitter for transient read failures, starting at 5 seconds and capped at 300. A server-provided retry deadline is a lower bound on further provider calls of the affected class. Persist retry deadlines and reason codes across restart. If a reset instant has passed and the response has not changed, apply backoff. Never hot-loop or start from a projected reset.
+判断は、型付きの結果として返す。結果には、ポリシー版、読み取った場合は観測 ID、該当する場合は選んだタスクとスライス、妨げている理由、次の確認時刻を含める。判断を変えうる最も早い関連イベントを選ぶ。報告されたリセット、次の許可された現地の日、タスクが期日を迎えること、期限切れ、キューまたは制御の変更である。暦の日付境界は、タイムゾーンの切り替えを含め、設定したタイムゾーンで計算する。容量が尽きている場合は、より早い変化を捉えるため、設定した間隔でもポーリングする。一時的な読み取り失敗には、ジッタ付きで上限のある指数バックオフを使い、5秒から始めて300秒を上限とする。サーバーが示した再試行期限は、影響を受ける種類の以降のプロバイダ呼び出しの下限とする。再試行期限と理由コードは、再起動をまたいで永続化する。リセット時刻を過ぎてもレスポンスが変わらない場合は、バックオフを適用する。ビジーループにしてはならず、予測したリセット時刻から開始してもならない。
 
-## Acceptance
+## 受入条件
 
-- **P1.1** A fake clock proves weekday, local midnight, timezone transition, exact cap and reserve, and one-bp-over boundaries.
-- **P1.2** Short-only, weekly-only, and daily-only blockers are distinguishable. A fitting lower-ranked task or registered smaller slice starts. An aged task gains precedence when eligible and feasible.
-- **P1.3** Stale, missing, mismapped, or expired snapshots produce no dispatch. A fresh recovery observation resumes eligible work without waiting unnecessarily.
-- **P1.4** A queue insertion, day change, pause, retry deadline, and provider reset cause reevaluation with no busy loop or duplicate admission.
-- **P1.5** A monitored limit crossing, cap crossing, prolonged observation loss, or deadline requests interruption once and keeps the attempt outstanding until its outcome and charge are resolved.
+- **P1.1** 偽時計で、曜日、現地の午前0時、タイムゾーンの切り替え、上限と予約のちょうどの値、および1 bp 超過の境界を証明する。
+- **P1.2** 短期枠のみ、週間枠のみ、日次のみの妨げを区別できる。収まる、順位の低いタスクまたは登録済みの小さいスライスが開始する。エイジングしたタスクは、適格で実行可能になったときに優先される。
+- **P1.3** 古い、欠落した、マッピングが誤った、または期限切れのスナップショットでは、送信しない。新しい回復時の観測で、不必要に待たずに、適格な作業を再開する。
+- **P1.4** キューへの挿入、日付の変更、一時停止、再試行期限、プロバイダのリセットにより再評価が起こり、ビジーループも重複した開始判定も発生しない。
+- **P1.5** 監視中の制限の超過、上限の超過、観測の長時間の途絶、または期限により、中断が1回だけ要求され、結果と消費額が確定するまで試行は未解決のままとなる。

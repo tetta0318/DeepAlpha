@@ -1,52 +1,54 @@
 # Scheduler design
 
-Status: proposed implementation design. The authenticated runtime probe and the policy choices listed below are pending.
+言語：設計書は日本語で記述する。コード、識別子、コミットメッセージ、エージェント間のやりとりは英語。
 
-The scheduler turns available, included Codex allowance into progress on queued tasks. A deployment can share one queue across projects using the same allowance. The scheduler decides when and what to run, dispatches one bounded turn at a time, preserves progress, and explains why it is waiting. Project-specific inputs, artifacts, validation, and release operations belong to the project integration.
+状態：実装設計の提案。認証付きのランタイム検証（probe）と、以下に挙げるポリシー上の選択は未完了である。
 
-## Boundaries
+スケジューラは、使える契約に含まれる Codex の利用枠（allowance）を、キュー内のタスク（task）の進捗に変える。同じ利用枠を使うプロジェクト間で、1つのキューを共有できる。スケジューラは、いつ何を実行するかを決め、区切られたターン（turn）を1回ずつ送信（dispatch）し、進捗を保存し、待機している理由を説明する。プロジェクト固有の入力、成果物、検証、リリース作業は、プロジェクト側の統合が担う。
 
-| Component | Owns |
+## 境界
+
+| コンポーネント | 責務 |
 | --- | --- |
-| Core | Task and attempt lifecycle, dependencies, ordering, calendar and quota policy, recovery, and decisions |
-| SQLite store | Queue, attempts, billing-day ledger, operator controls, and durable decision history |
-| Codex adapter | Authentication checks, normalization of provider limits, and turn lifecycle over the public App Server interface |
-| Workload adapter | Authorized workspace, input construction, result validation, and checkpoint or artifact references |
-| CLI host | Instance configuration, the worker loop, operator commands, filesystem paths, and wake-ups |
+| Core | タスクと試行（attempt）のライフサイクル、依存関係、順序付け、カレンダーと利用枠のポリシー、復旧、判断 |
+| SQLite ストア | キュー、試行、課金日の台帳（ledger）、運用者（operator）の操作、永続的な判断履歴 |
+| Codex アダプタ | 認証の確認、プロバイダの制限値の正規化、公開 App Server インターフェース上のターンのライフサイクル |
+| ワークロードアダプタ | 認可されたワークスペース、入力の構築、結果の検証、チェックポイント（checkpoint）または成果物への参照 |
+| CLI ホスト | インスタンス設定、ワーカーループ、運用者コマンド、ファイルシステム上のパス、起床 |
 
-Proposed v1 runtime: a standalone Python package and CLI, SQLite on a local filesystem, and one active turn per allowance scope. Keep package metadata, source, and tests inside this directory when implementing. Source code inside the package must run with the working directory outside DeepAlpha, with explicit configuration and data paths. One allowance scope belongs to one worker and one database across all projects that share it. Separately deployed schedulers using the same pool cannot coordinate and are outside the v1 operating contract.
+v1 ランタイムの提案：単独の Python パッケージと CLI、ローカルファイルシステム上の SQLite、利用枠のスコープ（scope）ごとに同時に1ターンのみ。実装時は、パッケージのメタデータ、ソース、テストをこのディレクトリ内に置く。パッケージ内のソースコードは、DeepAlpha の外の作業ディレクトリからでも、明示した設定パスとデータパスで動作しなければならない。1つの利用枠スコープは、それを共有するすべてのプロジェクトにわたって、1つのワーカーと1つのデータベースに属する。同じ利用枠のプールを使う別々にデプロイされたスケジューラ同士は協調できないため、v1 の運用契約の対象外とする。
 
-A task can request any authorized workload that fits the execution environment. A long task can make progress across multiple turns using durable checkpoints. DeepAlpha is the first consumer. Its Git and review workflow stays in the DeepAlpha integration.
+タスクは、実行環境に適合する認可済みの任意のワークロード（workload）を要求できる。長いタスクは、永続的なチェックポイントを使い、複数のターンにわたって進められる。最初の利用者は DeepAlpha である。その Git とレビューのワークフローは、DeepAlpha の統合側に置く。
 
-## Implementation order
+## 実装順
 
-| Phase | Specification | Depends on | Exit condition |
+| フェーズ | 仕様 | 依存 | 終了条件 |
 | --- | --- | --- | --- |
-| 0 | [Codex contract probe](docs/00-codex-contract.md) | Target Codex binary and authorized account for live checks | Sanitized evidence identifies the billed pool, runtime behavior, and conditions for included-only execution |
-| 1 | [Quota admission and wake-up](docs/01-quota-policy.md) | Normalized interface below | Fake-clock tests prove admission, candidate selection, wait reasons, and quota recovery |
-| 2 | [Queue, execution journal, and recovery](docs/02-durable-queue.md) | Phase 1 policy | A fake worker proves durable dispatch, checkpoints, settlement, and crash recovery |
-| 3 | [Codex and workload adapters](docs/03-execution.md) | Phases 0–2 | The fake transcript suite passes and a supervised real task is reconciled |
-| 4 | [Deployment, utilization, and portability](docs/04-operations.md) | Phases 1–3 | Two unrelated projects run through one allowance scope, and an isolated copy works outside DeepAlpha |
+| 0 | [Codex 契約の probe](docs/00-codex-contract.md) | 実環境の確認に使う対象 Codex バイナリと認可済みアカウント | 無害化した証跡により、課金対象のプール、ランタイムの挙動、契約に含まれる利用枠のみでの実行の条件が特定されている |
+| 1 | [利用枠の開始判定と起床](docs/01-quota-policy.md) | 下記の正規化インターフェース | 偽時計のテストで、開始判定（admission）、候補の選択、待機理由、利用枠の回復が証明されている |
+| 2 | [キュー、実行ジャーナル、復旧](docs/02-durable-queue.md) | フェーズ1のポリシー | 偽ワーカーにより、永続的な送信、チェックポイント、精算（settlement）、クラッシュ復旧が証明されている |
+| 3 | [Codex アダプタとワークロードアダプタ](docs/03-execution.md) | フェーズ0〜2 | 偽トランスクリプトのスイートが通り、監視付き（supervised）の実タスクが照合（reconcile）されている |
+| 4 | [デプロイ、利用率、移植性](docs/04-operations.md) | フェーズ1〜3 | 無関係な2つのプロジェクトが1つの利用枠スコープを通して動作し、分離したコピーが DeepAlpha の外で動作する |
 
-Phases 0 and 1 can start independently. Phases 1 and 2 use fixtures while live findings are pending. If the live contract differs from a fixture assumption, update the adapter mapping and rerun downstream acceptance tests before enabling real execution.
+フェーズ0と1は独立して開始できる。実環境の知見が出るまで、フェーズ1と2はフィクスチャ（fixture）を使う。実環境の契約がフィクスチャの前提と異なる場合は、アダプタのマッピングを更新し、下流の受入テストをやり直してから、実際の実行を有効にする。
 
-## Cross-component interfaces
+## コンポーネント間インターフェース
 
-| Interface | Contract |
+| インターフェース | 契約 |
 | --- | --- |
-| Clock | UTC instant for persisted times and calendar conversion. Monotonic time for relative deadlines while a process is alive |
-| Quota reader | A fresh observation for a pinned `scope_id` and `mapping_revision`, or a typed failure. The observation has request start, receipt time, and all required windows with named keys, exact reported decimal usage for settlement, usage rounded up to basis points for admission, reset time, and epoch identity when available |
-| Executor | Prepare without model usage, dispatch one turn, inspect correlated state, and request interruption. A successful prepare gives a durable handle. Unknown dispatch outcomes must be distinguishable from definite rejection |
-| Workload | Validate input, prepare context, and validate the terminal result. Returns a checkpoint, artifacts, or a typed failure. References are scoped to the task and attempt |
-| Store | Atomic state transitions, reservations, and ledger entries. The host owns the singleton process lock |
+| Clock | 永続化する時刻とカレンダー変換には UTC の時刻を使う。プロセスが生きている間の相対的な期限には単調時計を使う |
+| Quota reader | 固定した `scope_id` と `mapping_revision`（マッピング版）に対する新しい観測、または型付きの失敗を返す。観測には、リクエスト開始時刻、受信時刻、名前付きキーを持つ必要なすべての枠、精算用の報告された正確な小数の使用量、開始判定用に bp へ切り上げた使用量、リセット時刻、利用可能な場合は枠期間（epoch）の識別子を含める |
+| Executor | モデル使用なしの準備、1ターンの送信、相関した状態の確認、中断の要求。準備に成功すると永続的なハンドルが得られる。送信結果が不明な場合と、明確な拒否とを区別できなければならない |
+| Workload | 入力の検証、コンテキストの準備、最終結果の検証。チェックポイント、成果物、または型付きの失敗を返す。参照はタスクと試行にスコープされる |
+| Store | アトミックな状態遷移、予約、台帳エントリ。単一プロセスのロックはホストが持つ |
 
-Use `1 bp = 0.01 percentage point`, and `10000 bp = 100%`. Use UTC for stored instants and an IANA timezone for local policy days. All interfaces must be usable with fixtures that require neither network access nor a real account.
+`1 bp = 0.01 パーセントポイント`、`10000 bp = 100%` とする。保存する時刻には UTC を、ローカルポリシー上の日には IANA タイムゾーンを使う。すべてのインターフェースは、ネットワークも実アカウントも必要としないフィクスチャで使えなければならない。
 
-## Design decisions for review
+## レビュー対象の設計判断
 
-- Keep the existing DeepAlpha profile as the initial example. Supply an opt-in all-days profile with no scheduler daily cap, explicit reserves, and an included-only allowance gate. The quota policy describes both profiles.
-- Use bounded Codex turns rather than an opaque job that can run until the allowance is exhausted. Run the highest-ranked eligible turn that fits, and use smaller queued work or an explicitly registered smaller slice when the highest-ranked task cannot fit.
-- Start with SQLite, a local worker, and fixed conservative estimates. Use observed deltas to adjust estimates only after their behavior is understood. Concurrent manual use and meter delay make real remaining-allowance targets approximate.
-- Live account tests must establish whether included-only unattended execution is available for the target setup. A passing simulation permits implementation and dry runs. It leaves unattended paid-capable configurations disabled.
+- 既存の DeepAlpha プロファイル（profile）を、最初の例として維持する。スケジューラ側の日次上限（daily cap）なし、明示的な予約（reserve）、契約に含まれる利用枠のみのゲートを持つ、オプトインの全曜日プロファイルを用意する。利用枠ポリシーでは両方のプロファイルを説明する。
+- 利用枠を使い切るまで走り続けうる不透明なジョブではなく、区切られた Codex のターンを使う。実行可能で、かつ収まるターンのうち順位が最も高いものを実行し、最上位のタスクが収まらない場合は、より小さいキュー内の仕事、または明示的に登録された小さいスライス（slice）を使う。
+- SQLite、ローカルワーカー、固定の保守的な見積りから始める。観測した差分で見積りを調整するのは、その挙動を理解してからにする。手動での同時利用と計測の遅延のため、実際の残り利用枠を目標とした制御は近似にとどまる。
+- 無人（unattended）での契約に含まれる利用枠のみの実行が、対象の構成で可能かどうかは、実アカウントのテストで確かめなければならない。シミュレーションが通れば、実装とドライランは許可される。有料利用が可能な無人構成は、無効のままにする。
 
-For each implementation task, record its specification, acceptance IDs, dependencies, base and candidate commits, commands and results, and the next action in the branch handoff. Apply the repository's implementation, independent verification, review, and integration workflow before enabling the worker.
+実装タスクごとに、ブランチの引き継ぎ（handoff）へ次を記録する。仕様、受入条件の ID、依存、ベースコミットと候補コミット、コマンドと結果、次のアクション。ワーカーを有効にする前に、リポジトリの実装、独立した検証、レビュー、統合のワークフローを適用する。

@@ -1,25 +1,25 @@
-# Phase 3. Codex execution and workload adapters
+# フェーズ3．Codex の実行とワークロードアダプタ
 
-## Codex adapter
+## Codex アダプタ
 
-Keep the stdio session behind a typed adapter. Use one request ID per RPC and consume responses, notifications, and server requests on the same connection without blocking the reader. Correlate turn events by thread and turn ID. Handle a start notification arriving before the RPC response, duplicate terminal notifications, and unrelated events. Enforce request timeouts, size bounds, and cancellation deadlines. Isolate protocol output from stderr. Only allow the version-pinned methods and event schemas needed by this deployment. [Codex App Server lifecycle and transport](https://learn.chatgpt.com/docs/app-server)
+stdio セッションは、型付きのアダプタの背後に置く。RPC ごとに1つのリクエスト ID を使い、レスポンス、通知、サーバーからのリクエストを、同じ接続上で、読み取りをブロックせずに処理する。ターンのイベントは、スレッド ID とターン ID で相関させる。RPC レスポンスより先に開始通知が届く場合、終了通知が重複する場合、無関係なイベントがある場合を扱う。リクエストのタイムアウト、サイズの上限、キャンセルの期限を強制する。プロトコルの出力は stderr から分離する。この環境が必要とする、バージョンを固定したメソッドとイベントスキーマだけを許可する。[Codex App Server lifecycle and transport](https://learn.chatgpt.com/docs/app-server)
 
-Quota reads take the configured bucket from `rateLimitsByLimitId` when present. When it is absent, use the compatibility view only for an exact verified ID match. A map present without the expected bucket is a mismatch. Match required windows by the verified duration and mapping rules, independent of slot order. Duplicate or ambiguous matches, invalid or incomplete fields, changed auth identity, and unknown limit errors produce typed failures. An update notification can wake admission or monitoring, which still obtains a complete fresh read. Classify documented rate-limit errors and preserve any trusted retry deadline. Generic transport failure, authentication failure, insufficient allowance, and unsupported response are distinct reasons.
+利用枠の読み取りでは、`rateLimitsByLimitId` があれば、そこから設定したバケットを取る。ない場合は、検証済みの ID と完全に一致するときに限り、互換ビューを使う。マップが存在しても期待するバケットがない場合は、不一致とする。必要な枠は、検証済みの期間とマッピングのルールで照合し、スロットの順序には依存しない。重複または曖昧な一致、無効または不完全なフィールド、認証 ID の変化、未知の制限エラーは、型付きの失敗となる。更新通知は、開始判定や監視を起こせるが、その場合も完全で新しい読み取りを取得する。文書化されたレート制限エラーを分類し、信頼できる再試行期限を保持する。一般的なトランスポートの失敗、認証の失敗、利用枠の不足、サポート対象外のレスポンスは、それぞれ別の理由とする。
 
-Create or resume a task's persisted thread using the configured workspace and profile. The same task can keep its thread and checkpoint across attempts. Before another launch, capture enough history identity to tell an earlier turn from the new one. When outcome recovery by thread is unreliable for the pinned version, require operator resolution for ambiguous sends. Apply per-turn settings explicitly, including standard speed, model, effort, structured output where supported, and the registered permissions. A timed-out turn requests `turn/interrupt`. Receipt of the interrupt acknowledgement alone leaves the attempt outstanding. Wait for correlated terminal evidence or enter reconciliation. The adapter never purchases credits, uses reset credits, changes accounts, or activates another billing route.
+設定したワークスペースとプロファイルを使い、タスクの永続化したスレッドを作成または再開する。同じタスクは、試行をまたいで、スレッドとチェックポイントを保持できる。別の起動の前に、以前のターンと新しいターンを区別できるだけの履歴の識別情報を取得する。固定したバージョンで、スレッドによる結果の復旧が信頼できない場合は、曖昧な送信について運用者（operator）による解決を必須とする。ターンごとの設定は、標準速度、モデル、effort、サポートされる場合は構造化出力、登録された権限を含め、明示的に適用する。タイムアウトしたターンは `turn/interrupt` を要求する。中断の確認応答を受け取っただけでは、試行は未解決のままとする。相関した終了の証拠を待つか、照合（reconcile）に入る。アダプタは、クレジットを購入せず、リセットのクレジットを使わず、アカウントを切り替えず、別の課金経路を有効にすることもない。
 
-## Workload contract
+## ワークロードの契約
 
-A deployment registers trusted workload profiles by name and version. A profile defines its JSON input schema, authorized workspace root, sandbox and network policy, allowed execution profile, timeout and retry classes, slice definitions, and result validator. Validate before enqueue. Task payload fields cannot override the profile's authority. Treat untrusted content as task data. Pass only needed environment and inputs to the execution context. Scheduler state, credentials, and other projects must be outside task-writable scope. Handle approvals according to the configured profile. A request requiring authority beyond it is declined or reported as blocked.
+デプロイは、信頼するワークロードのプロファイル（profile）を、名前とバージョンで登録する。プロファイルは、JSON の入力スキーマ、認可されたワークスペースのルート、サンドボックスとネットワークのポリシー、許可する実行プロファイル、タイムアウトと再試行のクラス、スライス（slice）の定義、結果の検証器を定義する。検証はエンキューの前に行う。タスクのペイロードのフィールドで、プロファイルの権限を上書きできない。信頼できない内容は、タスクのデータとして扱う。実行コンテキストには、必要な環境と入力だけを渡す。スケジューラの状態、認証情報、他のプロジェクトは、タスクが書き込める範囲の外になければならない。承認は、設定したプロファイルに従って扱う。それを超える権限を求めるリクエストは、拒否するか、`blocked` として報告する。
 
-| Input to a turn | Required contents |
+| ターンへの入力 | 必須の内容 |
 | --- | --- |
-| Task | Project, kind, goal, explicit scope, accepted output and completion criteria |
-| Slice | A bounded subgoal, estimate for each mapped window, wall-clock limit and checkpoint requirements |
-| Continuation | The last validated progress marker, artifact references, remaining work, and authorized workspace |
-| Result | Versioned result status `completed`, `checkpointed`, or `blocked`, a concise summary, and task-scoped evidence. A checkpoint includes a validated progress marker and remaining work |
+| Task | プロジェクト、種類、目標、明示的なスコープ、受け入れる出力と完了条件 |
+| Slice | 区切られた下位の目標、マッピングされた各枠の見積り、実時間の制限、チェックポイントの要件 |
+| Continuation | 最後に検証した進捗マーカー、成果物への参照、残りの作業、認可されたワークスペース |
+| Result | バージョン付きの結果状態（`completed`、`checkpointed`、`blocked` のいずれか）、簡潔な要約、タスクにスコープされた証跡。チェックポイントには、検証済みの進捗マーカーと残りの作業を含める |
 
-The workload profile supplies the slice catalog. The submitted task names the usable slices in preference order. At each dispatch, the adapter resolves the next subgoal from the immutable task and its current checkpoint. For example, a deployment with a registered `document-synthesis` profile can accept the following task. Estimates, timeout, and model selection come from that profile and the active catalog revision.
+ワークロードのプロファイルが、スライスのカタログを提供する。提出されたタスクは、使えるスライスを優先順に指定する。送信のたびに、アダプタは、変更不能なタスクと現在のチェックポイントから、次の下位の目標を解決する。たとえば、`document-synthesis` プロファイルを登録したデプロイは、次のタスクを受け付けられる。見積り、タイムアウト、モデルの選択は、そのプロファイルと有効なカタログの版から決まる。
 
 ```json
 {
@@ -39,17 +39,17 @@ The workload profile supplies the slice catalog. The submitted task names the us
 }
 ```
 
-A `one-source` checkpoint records the completed source and evidence. A later turn can add another source or produce the final summary. Artifacts and checkpoint references remain scoped to that task, including when a new attempt adopts the previous progress.
+`one-source` のチェックポイントは、完了したソースと証跡を記録する。後のターンでは、別のソースを追加するか、最終的な要約を作れる。成果物とチェックポイントへの参照は、新しい試行が前の進捗を引き継ぐ場合も含め、そのタスクにスコープされたままとなる。
 
-Model output is evidence for the workload validator. Provider completion alone does not satisfy task acceptance criteria. Write large artifacts under the task workspace or a dedicated artifact directory, store stable relative references and digests, and verify containment and existence before committing the result. Use no automatic network or filesystem escalation. A result may propose follow-up work, which requires a task submission through the normal queue contract.
+モデルの出力は、ワークロードの検証器にとっての証拠である。プロバイダが完了したことだけでは、タスクの受け入れ条件を満たさない。大きな成果物は、タスクのワークスペースまたは専用の成果物ディレクトリに書き、安定した相対参照とダイジェストを保存し、結果をコミットする前に、包含関係と存在を検証する。ネットワークやファイルシステムの権限の自動的な昇格は行わない。結果は、後続の作業を提案してもよいが、それには通常のキュー契約によるタスクの提出が必要である。
 
-### Two initial workloads
+### 最初の2つのワークロード
 
-- Read-only document synthesis validates a text artifact against specified input files and the required output fields. It can split a report into evidence collection and synthesis and continue from the saved evidence.
-- DeepAlpha development receives repository, base commit, change scope, acceptance criteria, and verification commands from the integration. Create a task-isolated working location and return base/candidate references, diff, checks and status. Workflow handoffs to implementation, independent verification, review, and merge retain their repository rules. The scheduler does not infer those stages from Git status.
+- 読み取り専用の文書合成は、指定された入力ファイルと必須の出力フィールドに対して、テキスト成果物を検証する。レポートを、証拠の収集と合成に分け、保存した証拠から継続できる。
+- DeepAlpha の開発は、統合から、リポジトリ、ベースコミット、変更スコープ、受入条件、検証コマンドを受け取る。タスクごとに分離した作業場所を作り、ベースと候補の参照、差分、チェック結果、状態を返す。実装、独立した検証、レビュー、マージへのワークフロー上の引き継ぎは、リポジトリのルールを維持する。スケジューラは、それらの段階を Git の状態から推測しない。
 
-## Acceptance
+## 受入条件
 
-- **P3.1** Recorded transcripts cover valid auth and multi-bucket reads, missing scopes and windows, changed identity, expired observations, early/duplicate/unrelated events, structured failures, interruption, and disconnect during dispatch.
-- **P3.2** A fake workload cannot select an unregistered workspace or settings. Invalid artifacts and non-advancing checkpoints do not complete the task. Two different workload schemas share the same admission and queue code.
-- **P3.3** After Phase 0 passes, one supervised task completes on the intended account and workload, produces a validated artifact and a settled record, and leaves an explainable next decision.
+- **P3.1** 記録したトランスクリプトが、次を網羅する。有効な認証と複数バケットの読み取り、スコープと枠の欠落、識別子の変化、期限切れの観測、早すぎる／重複／無関係なイベント、構造化された失敗、中断、送信中の切断。
+- **P3.2** 偽のワークロードは、未登録のワークスペースや設定を選べない。無効な成果物と進捗しないチェックポイントでは、タスクは完了しない。異なる2つのワークロードスキーマが、同じ開始判定とキューのコードを共有する。
+- **P3.3** フェーズ0を通過した後、監視付きの1つのタスクが、意図したアカウントとワークロードで完了し、検証済みの成果物と精算済みのレコードを生成し、説明可能な次の判断を残す。

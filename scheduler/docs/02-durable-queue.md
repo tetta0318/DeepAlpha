@@ -1,52 +1,52 @@
-# Phase 2. Durable queue, execution journal, and recovery
+# フェーズ2．永続キュー、実行ジャーナル、復旧
 
-Use a local SQLite database with transactional schema migrations, foreign keys, WAL and full synchronous durability. The worker holds an OS-backed exclusive lock for the database's canonical path for its process lifetime. CLI writers use short transactions. State transitions use expected-state checks inside `BEGIN IMMEDIATE`. A partial unique constraint enforces at most one outstanding attempt per scope. Keep runtime data outside task-writable roots.
+ローカルの SQLite データベースを使い、トランザクション付きのスキーママイグレーション、外部キー、WAL、full synchronous の永続性を備える。ワーカーは、プロセスの存続期間中、データベースの正規パスに対する OS 基盤の排他ロックを保持する。CLI の書き込み側は、短いトランザクションを使う。状態遷移は、`BEGIN IMMEDIATE` の中で期待する状態の確認を伴って行う。部分ユニーク制約により、スコープ（scope）ごとの未解決（outstanding）の試行（attempt）を最大1件に制限する。ランタイムのデータは、タスクが書き込める範囲の外に置く。
 
-## Persistent records
+## 永続レコード
 
-| Record | Required fields and invariants |
+| レコード | 必須フィールドと不変条件 |
 | --- | --- |
-| Scope | Stable local ID, pinned account/workspace and mapping fingerprints, active policy revision, pause flag, verification state, provider retry deadline by call class |
-| Task | ID, project ID, project-scoped idempotency key, workload kind and schema version, validated JSON payload, bounded slice definitions, priority, creation and runnable times, optional deadline, retry policy, state, latest checkpoint reference and revision |
-| Dependency | Task ID and prerequisite ID. References exist at enqueue time. Insert task and dependencies atomically, reject self-dependencies and cycles. A completed prerequisite means its task result passed the workload adapter's validation |
-| Attempt | Unique ID, task ID, ordinal, project and slice revisions, worker correlation data, phase, claim day/time, dispatch deadline, observer snapshot IDs, bounded turn deadline, result and settlement state, and sanitized diagnostics |
-| Ledger entry | Attempt ID, scope, claim day, reserved estimate, charged amount, status and evidence. A unique attempt ID prevents duplicate settlement. Sum reserved amounts for unsettled attempts and charged amounts for settled attempts |
-| Observation and decision | Scope and mapping, request timing, normalized windows or failure, chosen action, reasons and wake-up time. Keep admission and settlement evidence referenced by attempts |
-| Operator event | Scope, time, actor, expected attempt or policy revision, operation, reason and evidence reference |
+| Scope | 安定したローカル ID、固定したアカウント／ワークスペースとマッピングのフィンガープリント、有効なポリシー版（policy revision）、一時停止フラグ、検証状態、呼び出しクラスごとのプロバイダの再試行期限 |
+| Task | ID、プロジェクト ID、プロジェクト単位の冪等キー、ワークロード（workload）の種類とスキーマのバージョン、検証済みの JSON ペイロード、区切られたスライス（slice）の定義、優先度、作成時刻と実行可能になった時刻、任意の期限、再試行ポリシー、状態、最新のチェックポイント（checkpoint）の参照と版 |
+| Dependency | タスク ID と前提タスク ID。参照はエンキュー時に存在していなければならない。タスクと依存はアトミックに挿入し、自己依存と循環を拒否する。前提タスクが完了したとは、そのタスクの結果がワークロードアダプタの検証を通ったことを指す |
+| Attempt | 一意の ID、タスク ID、通し番号、プロジェクトとスライスの版、ワーカーの相関データ、フェーズ、確保（claim）した日と時刻、送信期限、観測のスナップショット ID、区切られたターンの期限、結果と精算（settlement）の状態、無害化した診断情報 |
+| Ledger entry | 試行 ID、スコープ、確保した日、予約した見積り、消費額、状態と証跡。試行 ID を一意にすることで、二重の精算を防ぐ。未精算の試行は予約額を、精算済みの試行は消費額を合計する |
+| Observation and decision | スコープとマッピング、リクエストのタイミング、正規化した枠または失敗、選んだアクション、理由、起床時刻。開始判定と精算の証跡は、試行から参照できるように保持する |
+| Operator event | スコープ、時刻、実行者、期待する試行またはポリシー版、操作、理由、証跡への参照 |
 
-Retrying enqueue with the same project ID and idempotency key returns the saved task if the immutable request is identical. Otherwise return a conflict. Task states are `queued`, `active`, `blocked`, `succeeded`, `failed`, `cancelled`, and `expired`. Only `succeeded` satisfies a dependency. A terminal unsuccessful prerequisite blocks its dependents with its ID and outcome. Expiry prevents new starts. An active attempt may continue only until the earlier of the task deadline and its per-turn deadline. Tasks may have a maximum total started-turn count and must have a finite failure retry limit. Keep immutable attempt history and a reason for every task transition.
+同じプロジェクト ID と冪等キーでエンキューを再試行した場合、不変のリクエストが同一であれば、保存済みのタスクを返す。そうでなければ、競合を返す。タスクの状態は `queued`、`active`、`blocked`、`succeeded`、`failed`、`cancelled`、`expired` である。依存を満たすのは `succeeded` だけである。終端状態で成功しなかった前提タスクは、その ID と結果を示して、依存するタスクを `blocked` にする。期限切れは、新たな開始を妨げる。アクティブな試行は、タスクの期限とターンごとの期限のうち早い方まで継続できる。タスクには、開始したターン数の合計の上限を設けてもよく、有限の失敗時再試行の上限を必ず設ける。変更不能な試行履歴と、タスクの全遷移の理由を保持する。
 
-## Transaction and execution boundary
+## トランザクションと実行の境界
 
-| Step | Durable transition |
+| ステップ | 永続的な遷移 |
 | --- | --- |
-| Claim | Verify the task, checkpoint revision, calendar and controls. Set task active, insert a `prepared` attempt with the admission snapshot, and reserve its weekly estimate in one transaction |
-| Prepare context | Produce the workspace and executor handle. Store the handle and inspectable provider thread reference before launch. A crash during preparation may leave an unreferenced local workspace or empty thread. Adoption or cleanup must be deterministic by attempt ID |
-| Build dispatch intent | Check prerequisites again and commit `dispatching`, with the refreshed baseline if needed, the already-known thread, and a local request correlation ID, before any write that can start model work |
-| Acknowledge start | Record the provider turn ID and move to `running` on the correlated start response or authoritative start evidence. A definitely rejected or definitely unsent launch releases the reservation and records its outcome |
-| Save outcome | Validate the result, preserve checkpoint/artifact references, and save the provider terminal state. Move to `settling` even for failed or interrupted turns that may have consumed allowance |
-| Resolve | Finalize the ledger charge, attempt and task transition in the same transaction. Valid completion succeeds the task. A valid checkpoint can yield back to the queue. A definite retryable failure retries with backoff if scope and workload rules allow it. An ambiguous outcome stays outstanding with a recovery reason |
+| 確保（Claim） | タスク、チェックポイントの版、カレンダー、制御を検証する。1つのトランザクションで、タスクを active にし、開始判定のスナップショット付きの `prepared` 試行を挿入し、その週間枠の見積りを予約する |
+| コンテキストの準備 | ワークスペースと executor のハンドルを作る。起動の前に、ハンドルと確認可能なプロバイダのスレッド参照を保存する。準備中のクラッシュにより、参照されないローカルのワークスペースや空のスレッドが残ることがある。引き取りまたはクリーンアップは、試行 ID に基づいて決定的でなければならない |
+| 送信インテントの構築 | 前提条件を再度確認し、モデルの作業を開始しうる書き込みの前に、必要なら更新した基準値、既知のスレッド、ローカルのリクエスト相関 ID とともに `dispatching` をコミットする |
+| 開始の確認 | 相関した開始レスポンス、または信頼できる開始の証拠が得られたら、プロバイダのターン ID を記録し、`running` に移る。確実に拒否された、または確実に未送信の起動は、予約を解放し、その結果を記録する |
+| 結果の保存 | 結果を検証し、チェックポイントまたは成果物への参照を保持し、プロバイダの終了状態を保存する。失敗または中断したターンでも、利用枠を消費した可能性があれば `settling` に移る |
+| 解決 | 台帳の消費額の確定、試行とタスクの遷移を、同じトランザクションで行う。有効な完了ではタスクが成功する。有効なチェックポイントは、タスクをキューに戻すことができる。確実に再試行可能な失敗は、スコープとワークロードのルールが許せば、バックオフ付きで再試行する。結果が曖昧な場合は、復旧の理由を付けて未解決のままにする |
 
-A successful checkpoint must advance the workload's progress marker and pass its validation. A checkpoint followed by another turn does not consume a failure retry, but does consume a started-turn slot when an overall limit is configured. Invalid output or no progress yields a typed failure and uses the failure retry policy. Count definite transient pre-launch failures separately and bound their retries as well. Start with at most two retries per failure class with backoff, and require explicit workload classification of which operations are safe to repeat. Persist an attempt result before discarding its working context. Durable references must resolve after restart.
+成功したチェックポイントは、ワークロードの進捗マーカーを前に進め、その検証を通らなければならない。チェックポイントの後に別のターンを実行しても、失敗時再試行の回数は消費しないが、全体の上限を設定している場合は、開始したターンの枠を消費する。無効な出力または進捗なしは、型付きの失敗となり、失敗時の再試行ポリシーを使う。起動前に確実に起きた一時的な失敗は、別に数え、その再試行にも上限を設ける。初期値は、失敗クラスごとにバックオフ付きで最大2回の再試行とし、どの操作が繰り返しても安全かを、ワークロードが明示的に分類することを必須とする。作業コンテキストを破棄する前に、試行の結果を永続化する。永続的な参照は、再起動後も解決できなければならない。
 
-A pause or cancellation committed before the dispatch intent prevents the launch. After that boundary, pause permits the attempt to finish, and cancellation requests interruption. If completion and cancellation race, verified completion with an accepted result succeeds the task. A verified cancelled turn produces `cancelled` after settlement. A workload reporting `blocked` moves its task to `blocked` after settlement and records the required external action. Expiry or exhaustion of a retry or started-turn limit terminalizes the task with the specific reason and leaves its last checkpoint available for inspection.
+送信インテントより前にコミットされた一時停止またはキャンセルは、起動を妨げる。その境界の後は、一時停止では試行が終わるまで続けることを許し、キャンセルでは中断を要求する。完了とキャンセルが競合した場合は、受理された結果を伴う検証済みの完了により、タスクが成功する。検証済みでキャンセルされたターンは、精算の後に `cancelled` となる。`blocked` を報告したワークロードは、精算の後にそのタスクを `blocked` に移し、必要な外部のアクションを記録する。期限切れ、または再試行もしくは開始ターン数の上限の使い切りは、具体的な理由を付けてタスクを終端状態にし、最後のチェックポイントを確認できる状態で残す。
 
-## Meter settlement
+## 計測値（メーター）の精算
 
-1. Use the pre-dispatch baseline and post-turn normalized observations for the weekly ledger. Other windows may provide calibration evidence when comparable. Compare only same-scope, same-window observations. A window identity is the live-verified identity, normally the mapped bucket, duration and reset timestamp. The live contract showed the reported reset drifting by about one second between reads, so reset timestamps within 120 s identify the same epoch. Repair or restart must never silently join different epochs. An unobservable short-window delta alone does not invalidate an otherwise valid weekly charge.
-2. Poll post-turn reads within the configured settlement deadline, starting with a 60-second deadline as a proposed default. Select a charge only under the probe-verified freshness and reflection rules. For a trustworthy same-epoch pair, subtract the exact reported weekly decimals first and then round the positive delta up to bp. Use the same arithmetic for active monitoring. A zero or regressed reading after a possibly dispatched turn is ambiguous unless the live contract supplies affirmative evidence of settlement. Decision (2026-12-10, from the supervised run): the provider reports integer percent, so a small turn can leave the weekly reading unchanged. If the weekly delta is zero and another mapped window rose within the same epoch, the meter has reflected the turn, and the attempt is charged one reporting step (100 bp) as the upper bound of the hidden weekly delta. If no window moved, the attempt stays ambiguous. If there is no weekly window and no daily cap, record the charge as unavailable, with the available observations. Require a verified fresh provider reading before further admission in that configuration.
-3. Whole-account deltas can include simultaneous manual usage and may be higher than task usage. Never subtract guessed manual usage. Mark these observations as unsuitable for automatic estimate reductions. Charge the start day even if settlement finishes the next day. A weekly reset between readings, changed scope, stale or missing reads, or unresolved reflection delay leaves the attempt unsettled. Retain the existing estimate reservation and block new starts for that scope until reconciled.
-4. Provide an auditable reconciliation action for a named attempt. Require terminal outcome evidence, a documented charged amount or proof of zero, and a reason. If consumption remains unknowable, allow an explicit conservative charge that covers the unresolved usage envelope and prevents further dispatch against any affected bounded day. Record both estimate and applied charge. Operator actions cannot clear the requirement for a fresh and valid admission read.
+1. 週間枠の台帳には、送信前の基準値と、ターン後の正規化した観測を使う。ほかの枠は、比較可能であれば較正の証跡になりうる。比較するのは、同じスコープ、同じ枠の観測だけである。枠の識別は、実環境で検証した識別であり、通常はマッピングされたバケット、期間、リセットのタイムスタンプである。実環境の契約により、報告されるリセットが読み取りの間で約1秒ずれることが分かったため、120 秒以内のリセットのタイムスタンプは同じ枠期間（epoch）を指すものとする。修復や再起動で、異なる枠期間を黙って結び付けてはならない。短期枠の差分が観測できないことだけを理由に、それ以外は有効な週間枠の消費額を無効にしてはならない。
+2. 設定した精算期限内にターン後の読み取りをポーリングする。初期の提案値は 60 秒の期限とする。probe で検証した鮮度と反映のルールの下でのみ、消費額を選ぶ。信頼できる同一枠期間のペアでは、まず報告された週間枠の正確な小数を引き、その後に正の差分を bp へ切り上げる。実行中の監視にも、同じ算術を使う。送信された可能性のあるターンの後の、ゼロまたは後退した読み取りは、実環境の契約が精算の確かな証拠を示さない限り、曖昧とする。決定（2026-12-10、監視付き実行による）：プロバイダは整数のパーセントで報告するため、小さなターンでは週間枠の読み取りが変わらないことがある。週間枠の差分がゼロで、同じ枠期間内でマッピングされた別の枠が上昇した場合は、計測がそのターンを反映したと見なし、隠れた週間枠の差分の上限として、報告の1刻み（100 bp）を試行の消費額とする。どの枠も動かなかった場合、試行は曖昧のままとする。週間枠がなく、日次上限もない場合は、消費額は取得不能として、利用可能な観測とともに記録する。その構成では、以降の開始判定の前に、検証済みの新しいプロバイダの読み取りを必須とする。
+3. アカウント全体の差分には、同時に行われた手動での利用が含まれることがあり、タスクの使用量より大きくなりうる。推測した手動での利用分を差し引いてはならない。これらの観測は、見積りの自動的な引き下げには不適当と印を付ける。精算が翌日に終わっても、消費額は開始日に計上する。読み取りの間の週間枠のリセット、スコープの変更、古い、または欠落した読み取り、解決していない反映の遅延があるときは、その試行を未精算のままにする。既存の見積りの予約を保持し、照合（reconcile）されるまで、そのスコープでの新たな開始を止める。
+4. 指定した試行に対する、監査可能な照合アクションを提供する。終端結果の証跡、文書化された消費額またはゼロの証明、理由を必須とする。消費量が分からないままの場合は、未解決の使用量の範囲を覆い、影響を受ける区切られた日に対するさらなる送信を防ぐ、明示的で保守的な消費額を許可する。見積りと適用した消費額の両方を記録する。運用者のアクションによって、新しく有効な開始判定用の読み取りという要件を取り除くことはできない。
 
-## Recovery
+## 復旧
 
-At startup acquire the singleton lock, read outstanding attempts, and reconcile them before considering new work. A `prepared` attempt cannot have sent a model turn and can release its reservation. A `dispatching` or `running` attempt must be inspected using its saved thread, recorded turn ID when available, and the provider history. A terminal turn resumes capture and settlement. A confirmed live turn is observed or interrupted through a verified reattachment path. Unknown thread or transport failure alone is insufficient evidence of non-dispatch or completion. Preserve the workspace and require reconciliation if the live probe cannot establish the prior outcome.
+起動時に、単一プロセスのロックを取得し、未解決の試行を読み、新しい作業を検討する前にそれらを照合する。`prepared` の試行は、モデルのターンを送っていないはずなので、予約を解放できる。`dispatching` または `running` の試行は、保存したスレッド、利用可能ならば記録したターン ID、プロバイダの履歴を使って確認しなければならない。終了したターンは、結果の取得と精算を再開する。生きていると確認されたターンは、検証済みの再接続経路で観測するか中断する。スレッドが不明であること、またはトランスポートの失敗だけでは、未送信または完了の証拠として不十分である。実環境の probe で以前の結果を確定できない場合は、ワークスペースを保全し、照合を必須とする。
 
-There is no distributed transaction between SQLite and the provider. An ambiguous send is never automatically replayed. Retry is allowed after definite non-dispatch, or after known termination and settlement when the workload confirms re-execution is safe using the checkpoint and artifact state. Project integrations must isolate modifications by task and use idempotent or explicitly approved handling for external effects.
+SQLite とプロバイダの間に分散トランザクションはない。送信結果が曖昧な場合は、自動では決して再送しない。再試行が許されるのは、確実に未送信だと分かった後、または終了と精算が分かった後に、チェックポイントと成果物の状態から、ワークロードが再実行の安全性を確認した場合である。プロジェクトの統合は、変更をタスクごとに分離し、外部への作用には冪等な、または明示的に承認された扱いを使わなければならない。
 
-## Acceptance
+## 受入条件
 
-- **P2.1** Duplicate enqueue, dependency failure, expired work, bounded retries, and checkpoint continuation produce deterministic task states.
-- **P2.2** Kill the worker before claim commit, after commit, before launch, after an accepted launch but before acknowledgement, and after result save. No unresolved turn is launched again. Terminal recovery settles exactly one ledger entry per attempt.
-- **P2.3** Same-epoch, delayed, ambiguous-zero, reset-crossing and midnight scenarios preserve the charge or block reason on restart. No missing reading is treated as zero.
-- **P2.4** Two workers targeting the same store cannot dispatch simultaneously. Race pause or cancellation against claim and dispatch, then verify status and reservation consistency.
+- **P2.1** 重複したエンキュー、依存の失敗、期限切れの作業、上限のある再試行、チェックポイントからの継続が、決定的なタスク状態になる。
+- **P2.2** ワーカーを、確保のコミット前、コミット後、起動前、受理された起動の後で確認の前、結果の保存後に強制終了する。未解決のターンは再度起動されない。終端状態からの復旧では、試行ごとに台帳エントリがちょうど1件精算される。
+- **P2.3** 同一枠期間、遅延、曖昧なゼロ、リセットをまたぐ場合、日付をまたぐ場合のシナリオで、再起動後も消費額またはブロックの理由が保たれる。欠落した読み取りをゼロとして扱わない。
+- **P2.4** 同じストアを対象とする2つのワーカーが、同時に送信できない。一時停止またはキャンセルを、確保と送信に対して競合させ、ステータスと予約の整合性を検証する。
