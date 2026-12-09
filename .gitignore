@@ -35,8 +35,11 @@ htmlcov/
 *.log
 
 # IDE local state
-.idea/workspace.xml
-.idea/shelf/
-.idea/httpRequests/
-.idea/dataSources/
-.idea/dataSources.local.xml
+.idea/
+*.iml
+
+# Local MCP client configuration
+.mcp.json
+
+# Claude Code worktrees
+.claude/worktrees/

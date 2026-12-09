@@ -19,8 +19,8 @@
 - [全体基本設計 v0.2](docs/project_design_v02.md)：現在の目的、段階、構成、導入順
 - [移植可能なスケジューラの設計](scheduler/README.md)：設計順、コンポーネント境界、段階別の仕様と受入条件
 - [スケジューラ基本設計](docs/scheduler_design.md)：DeepAlpha の初期運用案
-- [初期設計 v0.1](docs/project_design%20%281%29.md)：市場調査基盤の詳細案
-- [会話のまとめ](docs/conversation_summary%20%281%29.md)：検討の背景と未決事項
+- [初期設計 v0.1](docs/archive/project_design_v01.md)：市場調査基盤の詳細案
+- [会話のまとめ](docs/archive/conversation_summary.md)：検討の背景と未決事項
 
 仕様を変更した場合は、現行方針を v0.2 とスケジューラ設計に反映し、古い案との違いが分かるようにします。
 
@@ -37,11 +37,11 @@
 ```text
 DeepAlpha/
 ├── README.md
-├── scheduler/            # 独立したスケジューラの設計と実装予定地
+├── scheduler/            # 独立したスケジューラ（設計・実装・テスト）
 ├── docs/                 # 設計資料・調査記録
 │   ├── project_design_v02.md
 │   ├── scheduler_design.md
-│   └── ...
+│   └── archive/          # 初期設計 v0.1 と会話のまとめ
 ├── src/                  # アプリケーションコード
 ├── tests/                # 自動テスト
 ├── config/               # サンプル設定（秘密情報は含めない）
