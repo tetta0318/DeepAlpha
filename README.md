@@ -17,10 +17,10 @@
 ## 設計資料
 
 - [全体基本設計 v0.2](docs/project_design_v02.md)：現在の目的、段階、構成、導入順
+- [市場調査の詳細設計 v0.1](docs/market_research_design_v01.md)：第2段階のデータモデル、調査結果の契約、評価プロトコル（v0.2 が優先）
 - [移植可能なスケジューラの設計](scheduler/README.md)：設計順、コンポーネント境界、段階別の仕様と受入条件
 - [スケジューラの運用方針](scheduler/docs/01-quota-policy.md)：開始判定と時間帯の制約（週間リセット前 72 時間、5時間枠の最後の 60 分）
 - [スケジューラ運用手順](scheduler/OPERATIONS.md)：設定、コマンド、環境変数
-- [初期設計 v0.1](docs/archive/project_design_v01.md)：市場調査基盤の詳細案
 - [会話のまとめ](docs/archive/conversation_summary.md)：検討の背景と未決事項
 
 仕様を変更した場合は、現行方針を v0.2 とスケジューラ設計に反映し、古い案との違いが分かるようにします。
@@ -41,7 +41,8 @@ DeepAlpha/
 ├── scheduler/            # 独立したスケジューラ（設計・実装・テスト）
 ├── docs/                 # 設計資料・調査記録
 │   ├── project_design_v02.md
-│   └── archive/          # 初期設計 v0.1、最初のスケジューラ運用案、会話のまとめ
+│   ├── market_research_design_v01.md
+│   └── archive/          # 最初のスケジューラ運用案、会話のまとめ
 ├── src/                  # アプリケーションコード
 ├── tests/                # 自動テスト
 ├── config/               # サンプル設定（秘密情報は含めない）
