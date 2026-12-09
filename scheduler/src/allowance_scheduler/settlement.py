@@ -17,12 +17,21 @@ class SettlementConfig:
     # Only set when the live contract supplies affirmative evidence that a zero weekly delta
     # after a possibly dispatched turn means "no usage". Default is the strict behaviour.
     zero_delta_is_settlement: bool = False
+    # Decided 2026-12-10 from the supervised run: provider usage is integer percent, so a
+    # small turn can leave the weekly reading unchanged. When the weekly delta is zero but
+    # another mapped window rose within the same epoch, the meter has demonstrably reflected
+    # the turn and the hidden weekly delta is below one reporting step. Charge this bound
+    # (one step, 100 bp) instead of leaving the attempt ambiguous. None restores strict mode.
+    zero_delta_precision_bound_bp: int | None = 100
     # None: always poll to the deadline. N: settle early after N consecutive identical positive readings.
     early_settle_stable_reads: int | None = None
 
     def __post_init__(self) -> None:
         if not self.deadline_s >= 0 or not self.poll_interval_s > 0:
             raise ValueError("deadline must be >= 0 and poll interval > 0")
+        bound = self.zero_delta_precision_bound_bp
+        if bound is not None and (isinstance(bound, bool) or not isinstance(bound, int) or bound <= 0):
+            raise ValueError("zero_delta_precision_bound_bp must be a positive int or None")
         if self.early_settle_stable_reads is not None and self.early_settle_stable_reads < 1:
             raise ValueError("early_settle_stable_reads must be >= 1")
 
@@ -77,8 +86,24 @@ def evaluate(config: PolicyConfig, cfg: SettlementConfig, baseline: QuotaObserva
     if delta == 0:
         if cfg.zero_delta_is_settlement:
             return Verdict("charge", 0, "zero_delta_affirmative", ev)
+        moved = _reflected_windows(baseline, obs, wk)
+        if cfg.zero_delta_precision_bound_bp is not None and moved:
+            return Verdict("charge", cfg.zero_delta_precision_bound_bp, "zero_delta_precision_bound",
+                           {**ev, "reflected_windows": moved})
         return Verdict("wait", 0, "zero_delta", ev)
     return Verdict("wait", 0, "regressed", ev)
+
+
+def _reflected_windows(baseline: QuotaObservation, obs: QuotaObservation, weekly_key: str) -> list[str]:
+    """Other mapped windows that rose within the same epoch: evidence the meter reflected the turn."""
+    moved = []
+    for key, before in baseline.windows.items():
+        after = obs.windows.get(key)
+        if key == weekly_key or after is None or not same_epoch(before.epoch_id, after.epoch_id):
+            continue
+        if delta_bp_ceil(before.used_percent, after.used_percent) > 0:
+            moved.append(key)
+    return sorted(moved)
 
 
 _FINAL_REASON = {"zero_delta": "ambiguous_zero_delta", "regressed": "ambiguous_regressed"}
