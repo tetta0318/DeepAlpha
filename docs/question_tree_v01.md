@@ -71,7 +71,7 @@
 | `answer` | 思考ノードを `answered` にし、この回の判断から `result.md` を作る。根なら木を `answered` とし、段階4で報告に進む。 |
 | `stop` | 思考ノードを `stopped` にし、`stop_reason` から `result.md` を作る。親にとっては終端の子。根なら木を `stopped` とする。 |
 
-`answer_to` がこのノードの `parent_slice_id` と一致しない、または木の制約違反（`tree_parent_not_thought`、`tree_dependency_invalid`）のときは適用せず、ノードを `stalled` にして理由を残す。3Aで受理済みの判断なので、自動の再試行はしない。
+`next.json` を適用するのは思考ノードのスライスだけとする。調査ノードのスライスに `next.json` や判断があっても読まず、そのノードの状態も変えない（調査の回収結果だけで `answered` などに進む）。思考ノードの判断で、`answer_to` がこのノードの `parent_slice_id` と一致しない（`tree_answer_to_invalid`）、または木の制約違反（子の `parent_slice_id` が調査スライスを指す `tree_parent_not_thought`、`tree_dependency_invalid`）のときは適用せず、判断した思考ノードを `stalled` にして理由を残す。3Aで受理済みの判断なので、自動の再試行はしない。再試行のスライスは `slice_id` 以外の入力（brief のパスを含む）を前の試行と同じにし、`input_sha256` を一致させる。
 
 ### 拒否と失敗の扱い
 
