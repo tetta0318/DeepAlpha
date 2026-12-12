@@ -187,6 +187,8 @@ def _summary(directory: Path, state: dict, node: dict) -> str:
     base = f"cycles/{cycle}/summaries"
     lines = [f"# まとめ: {_line(node['question'])}", "", f"- ノード: {node['node_id']}",
              f"- 状態: {_status(node)}", f"- 回: {node['round']}", "", "## 問い", "", node["question"], ""]
+    if node.get("result_path"):
+        lines += [_link(base, node["result_path"], "result.md"), ""]
     lines += _section(directory, node.get("result_path"), ("結論", "停止理由"))
     lines += ["## 判断記録"]
     decisions = [s for s in state["slices"] if s.get("node_id") == node["node_id"]
