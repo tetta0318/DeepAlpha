@@ -2,7 +2,7 @@
 
 ## 開発再開時の入口
 
-**段階3は完了（2026-12-14 未明）。** 3A（契約、`slice_contract_v01.md`）と 3B（木、`question_tree_v01.md`）をすべてマージ済み。3B-3 は Codex 実装（`908e538` でマージ）、Sol の受入スイート（`/tmp/claude-1000/sol-3b/run.sh <commit> all`）で selftest 6・unit1 32・unit2 15 合格、unit3 21件中4件の失敗はすべて故障注入 `seq=1` が根の `submit` に当たるテスト側の番号付けの誤り（`advance` の登録への注入 `seq≥2` は合格）。**2B は実モデルで完走**（[記録](#2b-の実モデル完走確認保留)）。Gleaner の契約は codex-cli 0.177.3（Gleaner main `a3c3b64`）。**段階4の設計をマージ**（[単発の一周](single_cycle_v01.md)、受入 4A-01〜05・4B-01〜09、未解決 U1〜U5 は推奨案）。次は 4A-1 → 4A-2 → 4B-1 → 4B-2。Codex は git にコミットできないため、Codex の実装はリーダーが worktree でコミットする。
+**段階3は完了（2026-12-14 未明）。** 3A（契約、`slice_contract_v01.md`）と 3B（木、`question_tree_v01.md`）をすべてマージ済み。3B-3 は Codex 実装（`908e538` でマージ）、Sol の受入スイート（`/tmp/claude-1000/sol-3b/run.sh <commit> all`）で selftest 6・unit1 32・unit2 15 合格、unit3 21件中4件の失敗はすべて故障注入 `seq=1` が根の `submit` に当たるテスト側の番号付けの誤り（`advance` の登録への注入 `seq≥2` は合格）。**2B は実モデルで完走**（[記録](#2b-の実モデル完走確認保留)）。Gleaner の契約は codex-cli 0.177.3（Gleaner main `a3c3b64`）。**段階4の設計をマージ**（[単発の一周](single_cycle_v01.md)、受入 4A-01〜05・4B-01〜09、未解決 U1〜U5 は推奨案）。次は 4A-1 → 4A-2 → 4B-1 → 4B-2。**中断時点（利用上限）：** 4A-1 はブランチ `task/4a1-cycle-spec`（`15a765c`、Codex 実装、テスト100件成功、Sol の独立検証は未実施）。4A-2 はその上のブランチ `task/4a2-cycle-flow`（Codex 実装、未検証）。Sol が段階4の受入テストを `/tmp/claude-1000/sol-4/` に準備中（未完の可能性あり）。再開時は Sol のテストで 4A-1・4A-2 を検証してマージし、4B-1 → 4B-2 に進む。Codex は git にコミットできないため、Codex の実装はリーダーが worktree でコミットする。
 
 最初に読むのは [開発手順](../AGENTS.md)、[要求仕様のタスク作成](requirements.md#タスクの作成)、[構成案](../ARCHITECTURE.md)と本書の段階1。段階2からは[接続パイロット](gleaner_pilot_v01.md)の固定資料・提出形式・再現手順を再利用する。
 
