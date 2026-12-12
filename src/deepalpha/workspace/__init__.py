@@ -227,3 +227,13 @@ def lock_initial_submission(data_dir: Path, task_id: str) -> Iterator[InitialSub
     with (submission.cycle / ".submit.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield submission
+
+
+from .tree import (  # noqa: E402
+    InvalidTreeRecord, ResultConflict, load_state, lock_tree, regenerate_index, save_state, write_result,
+)
+
+
+def task_directory(data_dir: Path, task_id: str) -> Path:
+    """Return the directory of a task after validating its ID, for the tree functions."""
+    return _task_directory(data_dir, task_id)
