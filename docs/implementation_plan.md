@@ -123,6 +123,8 @@
 - `codex.identity_fingerprint` が仮の値。2026-12-10 の `gleaner live identity` は `TransportClosed` で失敗した。
 - `execution_profile` と `codex.contract_status` が仮の値。隔離設定では時間帯の項目（`run_before_weekly_reset_hours`、`short_tail_minutes`、`kickstart`）を外す。kickstart は利用枠を消費する。
 
+**2026-12-13 夜の再開結果（実モデル実行0件）。** ユーザーがテスト目的のワーカー実行を許可し、経路は `run --once` の監視付き1件とした。前提のうち固定版（タグ `v0.2.0` を uv と python3.12 で `~/.local/share/gleaner/venv` に導入。python3.11・ensurepip がない環境では OPERATIONS.md の手順は失敗する）、本人確認（`live identity` 成功）、profile と contract_status は解消。隔離領域 `/tmp/claude-1000/sol-2b` で submit と `collect`（waiting）まで通った。`collect` にも `--gleaner-command` が必要。残る拒否理由は `binary_version_mismatch` と `schema_digest_drift` で、`--supervised-run` でも免除されない。解消には (a) Codex 0.163.0 を使う（全体の固定か隔離導入）か、(b) 運用者が 0.177.3 への契約更新を判断し監視付きターンで再検証するかを選ぶ。0.177.3 の probe 証跡は Gleaner のブランチ `ops/contract-0.177.3`（`371854e`、未マージ）にある。
+
 **未決：完了させる経路。** `submit` は通常の `enqueue` で登録するため、完了させられるのは通常ワーカー `gleaner run --once` だけで、`live run` には渡せない。確認を `run --once` の監視付き1件で行うか、`submit` に `live run` の経路を設けるかを決める。
 
 ## 3. 思考と調査の木
