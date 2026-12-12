@@ -140,11 +140,11 @@ def apply_next(state, plan, collection):
     current = _current(state, collection)
     if not current:
         return state
+    if current["kind"] != "thought":
+        return state
     state = deepcopy(state)
     node = state["nodes"][current["node_id"]]
-    if node["kind"] != "thought":
-        reason = "tree_parent_not_thought"
-    elif plan["action"] == "spawn":
+    if plan["action"] == "spawn":
         reason = _spawn(state, node, plan)
     elif plan["answer_to"] != node["parent_slice_id"]:
         reason = "tree_answer_to_invalid"
