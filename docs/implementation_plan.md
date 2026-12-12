@@ -2,7 +2,7 @@
 
 ## 開発再開時の入口
 
-**3A・3B の設計を記録した（実装前）。** 契約は[スライスの入出力契約](slice_contract_v01.md)（未解決4点は推奨案で確定）、木は[問いの木の分岐と集約](question_tree_v01.md)（U1〜U9 は推奨案で設計）。実装順は 3A-1 → 3A-2 → 3B-1 → 3B-2 → 3B-3。**3A-1 はマージ済み**（候補 `fc9c222`、Sol の独立テスト63件と受入 3A-01〜10 合格、統合後 cli・gleaner・research・workspace 全成功）。軽微な残り：判断の題で U+2028/U+2029 が通る（3A-2 で拒否に直す）。**3A-2 もマージ済み**（候補 `8ef9901`、Sol の受入テスト24件・3A-11〜16 合格、書込み順は decision.json → next.json → decision.md → collection.json）。3A は完了。2026-12-13 夜〜12-14 未明の進行中：3B-1（`task/3b1-tree` `e560d8a`、Sol 検証中）、3B-2（`task/3b2-store` `bd0a7ab`、3B-1 の上、検証待ち）、3B-3（`task/3b3-advance`、3B-2 と 3A-2 を統合した `78c9cf2` の上で Luna（Codex）が実装中）。段階4の設計を Sol（Codex）がブランチ `design/4-single-cycle` で作成中。Codex 0.177.3 への契約更新（運用者が選択肢 b）を Sol が Gleaner の `ops/contract-0.177.3` で準備中。直前の 2B（`5e98c53`）は独立受入3件、統合後の CLI・workspace・gleaner テスト計15件成功。
+**3A・3B の設計を記録した（実装前）。** 契約は[スライスの入出力契約](slice_contract_v01.md)（未解決4点は推奨案で確定）、木は[問いの木の分岐と集約](question_tree_v01.md)（U1〜U9 は推奨案で設計）。実装順は 3A-1 → 3A-2 → 3B-1 → 3B-2 → 3B-3。**3A-1 はマージ済み**（候補 `fc9c222`、Sol の独立テスト63件と受入 3A-01〜10 合格、統合後 cli・gleaner・research・workspace 全成功）。軽微な残り：判断の題で U+2028/U+2029 が通る（3A-2 で拒否に直す）。**3A-2 もマージ済み**（候補 `8ef9901`、Sol の受入テスト24件・3A-11〜16 合格、書込み順は decision.json → next.json → decision.md → collection.json）。3A は完了。**3B-1（`a289e68`、Sol unit1 32件合格）と 3B-2（Sol unit2 15件合格）もマージ済み。** 進行中：3B-3（`task/3b3-advance` `4fd33ef`、Codex 実装・最新 main 取り込み済み、テスト計96件成功）を Sol の受入スイート（`/tmp/claude-1000/sol-3b/run.sh <commit> all`）で検証中。段階4の設計（`design/4-single-cycle`、Codex 作成）を Sol がレビュー中。**2B は実モデルで完走**（[記録](#2b-の実モデル完走確認保留)）。直前の 2B（`5e98c53`）は独立受入3件、統合後の CLI・workspace・gleaner テスト計15件成功。
 
 最初に読むのは [開発手順](../AGENTS.md)、[要求仕様のタスク作成](requirements.md#タスクの作成)、[構成案](../ARCHITECTURE.md)と本書の段階1。段階2からは[接続パイロット](gleaner_pilot_v01.md)の固定資料・提出形式・再現手順を再利用する。
 
@@ -124,6 +124,8 @@
 - `execution_profile` と `codex.contract_status` が仮の値。隔離設定では時間帯の項目（`run_before_weekly_reset_hours`、`short_tail_minutes`、`kickstart`）を外す。kickstart は利用枠を消費する。
 
 **2026-12-13 夜の再開結果（実モデル実行0件）。** ユーザーがテスト目的のワーカー実行を許可し、経路は `run --once` の監視付き1件とした。前提のうち固定版（タグ `v0.2.0` を uv と python3.12 で `~/.local/share/gleaner/venv` に導入。python3.11・ensurepip がない環境では OPERATIONS.md の手順は失敗する）、本人確認（`live identity` 成功）、profile と contract_status は解消。隔離領域 `/tmp/claude-1000/sol-2b` で submit と `collect`（waiting）まで通った。`collect` にも `--gleaner-command` が必要。残る拒否理由は `binary_version_mismatch` と `schema_digest_drift` で、`--supervised-run` でも免除されない。解消には (a) Codex 0.163.0 を使う（全体の固定か隔離導入）か、(b) 運用者が 0.177.3 への契約更新を判断し監視付きターンで再検証するかを選ぶ。0.177.3 の probe 証跡は Gleaner のブランチ `ops/contract-0.177.3`（`371854e`、未マージ）にある。
+
+**2026-12-13 完走。** Gleaner の契約を codex-cli 0.177.3 へ移した（Gleaner main `a3c3b64`。マッピング版は `codex-0.163.0-r1` のまま、窓の形は不変）。監視付きターン1件（成果物なしで `started_turn_limit_reached`、イベント相関・結果検証・精算は確認）の後、`run --once` 2回で DeepAlpha の調査を `succeeded` にした。`collect` は途中 `partial`（リビジョン1）、完了後は別プロセス2回とも `completed` で同じ成果物参照。2B の受入条件を実モデルで全件確認。実モデルのターン3件、週間枠の計上 400 bp（同時刻に別の Codex セッションがあり差分は帰属不能）。
 
 **未決：完了させる経路。** `submit` は通常の `enqueue` で登録するため、完了させられるのは通常ワーカー `gleaner run --once` だけで、`live run` には渡せない。確認を `run --once` の監視付き1件で行うか、`submit` に `live run` の経路を設けるかを決める。
 
