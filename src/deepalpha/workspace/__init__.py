@@ -235,8 +235,9 @@ def lock_initial_submission(data_dir: Path, task_id: str) -> Iterator[InitialSub
         yield submission
 
 
+from .report import ResultConflict, write_report
 from .tree import (  # noqa: E402
-    InvalidTreeRecord, ResultConflict, load_state, lock_tree, regenerate_index, save_state, write_result,
+    InvalidTreeRecord, load_state, lock_tree, regenerate_index, save_state, write_result,
 )
 
 

@@ -64,33 +64,38 @@ def thought_root_spec(task, sid, state):
     return round_spec(base, "root_preliminary", task) if "single_cycle" in state else base
 
 
-def evidence_reachable(directory, state, sources):
-    """Return whether any source reaches a root attachment through verified records."""
+def evidence_attachments(directory, state, sources):
+    """Yield distinct reachable attachment paths in evidence order."""
     root = state["nodes"][state["tree"]["root_node_id"]]
     attachments = set(root["inputs"])
     results = {n["result_path"]: n for n in state["nodes"].values() if n["status"] == "answered"}
     decisions = {f"cycles/{state['cycle']}/slices/{sid}/decision.md": sid for sid in state["applied_decisions"]}
     workspace = InitialSubmission(directory)
-    pending = list(sources)
+    pending = list(reversed(list(sources)))
     seen = set()
     while pending:
         path = pending.pop()
-        if path in attachments:
-            return True
         if path in seen:
             continue
         seen.add(path)
+        if path in attachments:
+            yield path
+            continue
         node = results.get(path)
         if node and node["kind"] == "research":
             record = workspace.read_slice_file(node["slice_id"], "collection.json")
-            if any(s["attachment"] in attachments for s in record["sources"]):
-                return True
+            pending.extend(s["attachment"] for s in reversed(record["sources"])
+                           if s["attachment"] in attachments)
         else:
             sid = node["slice_id"] if node else decisions.get(path)
             if sid:
                 decision = workspace.read_slice_file(sid, "decision.json")["decision"]
-                pending.extend(e["source"] for e in decision["evidence"])
-    return False
+                pending.extend(e["source"] for e in reversed(decision["evidence"]))
+
+
+def evidence_reachable(directory, state, sources):
+    """Return whether any source reaches a root attachment through verified records."""
+    return any(evidence_attachments(directory, state, sources))
 
 
 def _root_violation(directory, state, plan, root):

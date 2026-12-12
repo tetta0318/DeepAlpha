@@ -11,6 +11,7 @@ DeepAlpha/
 │   ├── cli/            ユーザー操作の入口
 │   ├── workflow/       タスク、サイクル、フェーズの進行
 │   │   ├── cycle.py     単発の一周の用途予約・役割・フェーズ・根拠の検査
+│   │   ├── report.py    確定した根の判断と根拠の統合、単発の一周の終了
 │   │   ├── advance.py   問いの木の進行と目次の再生成
 │   │   ├── submit.py    スライスの資料配置・提出と照合
 │   │   ├── collect.py   スライスの状態・成果回収
@@ -18,10 +19,12 @@ DeepAlpha/
 │   ├── research/       調査・思考スライスの指示・判断の契約（標準ライブラリのみ）
 │   │   ├── spec.py      スライス指示の生成・検証
 │   │   ├── cycle.py     単発の一周の役割別指示
+│   │   ├── report.py    最終報告の本文の生成
 │   │   ├── brief.py     思考の資料 brief.md と goal の生成
 │   │   ├── decision.py  decision_json の復号・検証・パス変換
 │   │   └── record.py    decision.md と next.json の内容
 │   ├── workspace/      タスクの読み書きと再開
+│   │   ├── report.py    最終報告の保存・照合
 │   │   └── tree.py      問いの木の state.json、result.md、まとめ・目次
 │   └── gleaner/        外部 Gleaner との接続
 │       ├── client.py    Gleaner CLI の呼び出しと共通応答
@@ -41,6 +44,9 @@ DeepAlpha/
 | workflow | `create_task` と `show_task` で依頼を登録・照会し、`submit_task`（`kind` は research か thought）と `collect_task`（保存済みの種類で回収）で初回の根の提出・回収を行う。思考の判断の検証と保存は `thought.py` | workspace、gleaner、research | フェーズ移行、親子の集約、次のサイクルの開始 |
 | workflow/advance.py | `advance_tree` はサイクルロック内で回収・判断適用・結果保存・スライス準備・登録を1巡する。`show_tree` は目次を再生成してパスと状態を返す。CLI は `advance TASK_ID` と `tree TASK_ID` | workflow の遷移・提出・回収、workspace、research、gleaner | 進行順、3A の根からの開始、登録中断からの復旧 |
 | workflow/cycle.py | `submit_task(..., kind="thought", purpose="single_cycle")` が根の提出ロック内で用途を予約する。`advance_tree` は役割別の指示と根の判断検査を適用する。`cycle_phase(state)` は現在のフェーズを導き、`evidence_reachable(directory, state, sources)` は渡されたタスク内参照のいずれかが添付に到達するかを返す | workflow/tree.py、workspace、research、gleaner | 単発のフェーズ遷移・用途別の検査 |
+| workflow/report.py | `close_cycle(data_dir, task_id)` がサイクルロック内で確定した根の判断を照合し、根拠ごとに到達した添付を集める。報告の保存後に状態を閉じ、目次を再生成し、`{path, sha256, kind}` を返す | workflow/cycle.py、research、workspace | 終端の検査、確定と再開 |
+| research/report.py | `render_report(task, decision, evidence, decision_path)` が根の回答・解決済みの参照から決定的な Markdown を作る | 標準ライブラリのみ | 報告の見出し・相対リンク・限定報告 |
+| workspace/report.py | `write_report(directory, text, *, verify_only=False)` が報告を一度だけ公開して SHA-256 を返す。内容の相違は `ResultConflict`。木の結果と原子的な公開処理を共有する | 標準ライブラリのみ | 報告の保存と照合 |
 | workflow/submit.py・collect.py | `prepare_submission` が指示・資料・入力サイズとハッシュを確定し、`register_submission` が保存した提出を照合する。`collect_slice` がスライスごとの回収を行い、思考の受理・拒否は thought.py が記録する | workspace、research、gleaner | 根と子の提出、試行間での入力の再利用、Gleaner 成果の取り込み |
 | tests/support | `Scenario` が固定成果物と CLI プロセスを用意する。fake_gleaner.py は登録キーと状態を保持し、run_cli.py は保存後の停止を再現する | 標準ライブラリ、テスト対象の CLI | 進行の結合テスト、停止点と再開 |
 | workflow/tree.py | `workflow.tree` の `new_tree` で根を初期化し、`apply_next`・`collect_node`・`abandon_blocked` で判断・回収結果を反映する。`executable`・`prepare_slice`・`mark_submitted` で回と試行を進め、`input_sha256` で入力を識別する | 標準ライブラリのみ | 親子と依存、再開入力の順序、再試行と終端の条件 |

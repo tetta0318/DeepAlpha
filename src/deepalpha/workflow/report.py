@@ -1,0 +1,86 @@
+"""Resolve final evidence and close one terminal single cycle under its workspace lock."""
+
+from pathlib import Path
+
+from ..research import render_decision_record, render_report
+from ..workspace import (
+    InitialSubmission, InvalidTaskRecord, load_state, load_task, lock_tree, regenerate_index,
+    save_state, task_directory, write_report,
+)
+from .cycle import evidence_attachments
+
+
+def _root_decision(workspace, state, root):
+    sid = root["slice_id"]
+    if sid not in state["applied_decisions"]:
+        raise InvalidTaskRecord("The terminal root has no applied decision.")
+    spec = workspace.read_slice_file(sid, "spec.json")
+    plan = workspace.read_slice_file(sid, "next.json")
+    decision = workspace.read_slice_file(sid, "decision.json")["decision"]
+    action = "answer" if root["status"] == "answered" else "stop"
+    if decision["action"] != action or plan["action"] != action:
+        raise InvalidTaskRecord("The final decision differs from the root state.")
+    if workspace.read_slice_file(sid, "decision.md") != render_decision_record(spec, decision, plan):
+        raise InvalidTaskRecord("The final decision.md differs from the accepted decision.")
+    return decision
+
+
+def _evidence(workspace, state, task, decision):
+    attachments = {item["path"]: item["name"] for item in task["attachments"]}
+    nodes = state["nodes"]
+    results = {n["result_path"]: n for n in nodes.values() if n["result_path"]}
+    questions = {path: n["question"] for path, n in results.items()}
+    for entry in state["slices"]:
+        path = f"cycles/1/slices/{entry['slice_id']}/decision.md"
+        questions[path] = nodes[entry["node_id"]]["question"]
+
+    rows = []
+    for item in decision["evidence"]:
+        source = item["source"]
+        links = []
+        reached = list(evidence_attachments(workspace.directory, state, [source]))
+        if reached and source not in attachments:
+            links.append((questions[source], source))
+        for path in reached:
+            links.append((attachments[path], path))
+        for _, path in links:
+            if not workspace.input_file(path).is_file():
+                raise InvalidTaskRecord(f"Missing report evidence: {path}")
+        status = results[source]["status"] if source in results else None
+        rows.append({"note": item["note"], "links": links, "status": status})
+    return rows
+
+
+def close_cycle(data_dir: Path, task_id: str) -> dict:
+    """Return {path, sha256, kind} for a verified report, including on repeated calls."""
+    task = load_task(data_dir, task_id)
+    directory = task_directory(data_dir, task_id)
+    with lock_tree(directory, 1):
+        state = load_state(directory, 1)
+        cycle = state.get("single_cycle", {})
+        if cycle.get("version") != 1 or cycle.get("status") not in {"active", "closed"}:
+            raise InvalidTaskRecord("Expected a reserved single cycle.")
+        tree = state["tree"]
+        root = state["nodes"][tree["root_node_id"]]
+        status = tree["status"]
+        if status not in {"answered", "stopped"} or status != root["status"]:
+            raise InvalidTaskRecord(f"Cannot close tree in state {status}: {tree['reason']}")
+        workspace = InitialSubmission(directory)
+        decision = _root_decision(workspace, state, root)
+        rows = _evidence(workspace, state, task, decision)
+        if status == "answered" and not any(row["links"] for row in rows):
+            raise InvalidTaskRecord("cycle_evidence_unreachable")
+        decision_path = f"cycles/1/slices/{root['slice_id']}/decision.md"
+        text = render_report(task, decision, rows, decision_path)
+        closed = cycle["status"] == "closed"
+        digest = write_report(directory, text, verify_only=closed)
+        report = {"path": "cycles/1/report.md", "sha256": digest,
+                  "kind": "answered" if status == "answered" else "limited"}
+        if closed:
+            if cycle["report"] != report:
+                raise InvalidTaskRecord("The closed report differs from its record.")
+        else:
+            cycle.update(status="closed", report=report)
+            save_state(directory, state)
+        regenerate_index(directory, state)
+        return report

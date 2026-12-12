@@ -11,10 +11,11 @@ from . import tree
 from .cycle import cycle_phase, evidence_reachable
 from .advance import advance_tree, show_tree
 from .collect import collect_task
+from .report import close_cycle
 from .submit import submit_task
 
 __all__ = [
-    "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
+    "close_cycle", "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
     "InvalidTaskRecord", "GleanerError", "SubmissionError", "collect_task", "create_task", "show_task", "submit_task",
 ]
 

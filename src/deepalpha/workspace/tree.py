@@ -6,12 +6,13 @@ Must not import research, workflow or cli; the state is a plain dict.
 from collections.abc import Iterator
 from contextlib import contextmanager
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 from tempfile import NamedTemporaryFile
+
+from .report import ResultConflict, write_once
 
 _KIND = {"research": "調査", "thought": "思考"}
 _SECTIONS = ("結論", "停止理由", "未確認点")
@@ -19,10 +20,6 @@ _SECTIONS = ("結論", "停止理由", "未確認点")
 
 class InvalidTreeRecord(ValueError):
     """The stored tree state is malformed."""
-
-
-class ResultConflict(ValueError):
-    """A terminal result.md already exists with different content."""
 
 
 @contextmanager
@@ -123,27 +120,7 @@ def write_result(directory: Path, node: dict, facts: dict | None = None) -> str:
     """
     data = render_result(node, facts).encode("utf-8")
     path = directory / node["result_path"]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        existing = path.read_bytes()
-    except FileNotFoundError:
-        with NamedTemporaryFile(dir=path.parent, delete=False) as pending:
-            temporary = Path(pending.name)
-            try:
-                pending.write(data)
-                pending.flush()
-                os.fsync(pending.fileno())
-                try:
-                    os.link(temporary, path)
-                except FileExistsError:
-                    existing = path.read_bytes()
-                else:
-                    existing = data
-            finally:
-                temporary.unlink(missing_ok=True)
-    if existing != data:
-        raise ResultConflict(f"Existing result differs: {node['result_path']}")
-    return hashlib.sha256(data).hexdigest()
+    return write_once(path, data)
 
 
 def _link(start: str, target: str, label: str) -> str:
@@ -230,6 +207,9 @@ def _context(directory: Path, state: dict) -> str:
     lines = ["# 現在の状況", "", f"- 木の状態: {tree['status']}"]
     if tree.get("reason"):
         lines.append(f"- 理由: {_reason(tree['reason'])[0]}")
+    cycle_record = state.get("single_cycle", {})
+    if cycle_record.get("status") == "closed":
+        lines.append("- 調査報告: " + _link("", cycle_record["report"]["path"], "report.md"))
     latest = state["applied_decisions"][-1] if state["applied_decisions"] else None
     if latest:
         title = _decision_title(directory, latest, cycle) or "decision.md"
