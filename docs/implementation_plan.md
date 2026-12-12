@@ -2,7 +2,7 @@
 
 ## 開発再開時の入口
 
-**1A・1B と 2A の提出変換は統合済み。** 1B 候補 `217abd2` は独立受入4件、提出変換候補 `0de3987` は3件合格。統合テストは CLI 5件、workspace 3件、gleaner 4件。次は資料配置、投入とタスクIDの照合。
+**2A は統合済み。次は2Bの回収。** 2Aの投入候補 `0d21ffe` は独立受入2A-04〜06に合格。隔離した実キューで応答喪失後の同時再送も登録1件。main の CLI・workspace・gleaner テスト計13件成功（終了0）。
 
 最初に読むのは [開発手順](../AGENTS.md)、[要求仕様のタスク作成](requirements.md#タスクの作成)、[構成案](../ARCHITECTURE.md)と本書の段階1。段階2からは[接続パイロット](gleaner_pilot_v01.md)の固定資料・提出形式・再現手順を再利用する。
 
@@ -75,7 +75,42 @@
 | 2A-02 | 別プロセスで同じタスクID・サイクル番号・スライスIDを渡すと同じキーを得る。いずれかの識別子を変えると別キーになる。 |
 | 2A-03 | 資料参照が空、絶対パス、親ディレクトリ参照、ルート外リンク、不存在、またはディレクトリの場合に提出用 JSON を生成できない。識別子が所定の形式に合わない場合もエラーにする。 |
 
+### 2A の設計案 — 資料配置と投入
+
+- `python -m deepalpha --data-dir DIR submit TASK_ID --gleaner-config CONFIG --project-id PROJECT [--gleaner-command PATH]` で、初回サイクルの調査スライス1件を登録する。問いは依頼文、資料は保存済みの添付を使う。実行コマンドの既定値は `gleaner`。成功時は `task_id`、`cycle`、`slice_id`、`idempotency_key`、`gleaner_task_id`、`duplicate` を標準出力に JSON で返す。引数エラーは2、資料・設定・投入・照合の失敗は1とし、標準エラー出力に理由を返す。
+- 設定の `paths.workspace_roots.document-synthesis` を資料ルートとして使用する。資料はルート下の `deepalpha/<task-id>/1/<slice-id>/<添付相対パス>` にバイト列を保持して配置する。添付の元と配置先のパスは各ルート内に制限し、再送時に既存ファイルを使う場合は内容の一致を確認する。
+- `cycles/1/submission.json` に `slice_id`、`idempotency_key`、設定ファイルの絶対パスと内容ハッシュ、資料ルート、提出JSON、資料ごとのSHA-256、`gleaner_task_id` を保存する。初回は `gleaner_task_id` を `null` とし、`state.json` の `slices` にも `slice_id`、`kind: research`、`idempotency_key`、`gleaner_task_id` を反映する。サイクルごとに同時投入を排他し、同じ登録を再開するときの基準は `submission.json` とする。
+- スライス・提出データを確定してから `gleaner --config CONFIG --json enqueue SUBMISSION_FILE` を呼び出す。Gleaner は同じプロジェクト・同じ冪等キーで内容まで一致する登録に保存済みのタスクIDを返し、内容不一致は競合にする。成功応答の `schema`、`command`、`ok`、`project_id`、`workload`、`task_id`、`duplicate` を確かめ、すでにIDを記録している場合は応答のIDとの一致も確認してから状態を更新する。
+- 受理後にDeepAlpha側で応答または保存が失われた場合は、同じタスクを同じ設定と内容で再送してIDを回収する。設定、プロジェクト、または資料内容が変わっていたらエラーにする。
+
+| ID | 受入条件 |
+| --- | --- |
+| 2A-04 | 固定資料付きのタスクを通常のCLIで登録し、隔離したGleanerの `status --all` で、保存済みのGleanerタスクIDに対応するタスクと配置済みの資料を確認できる。 |
+| 2A-05 | 受理済み応答をDeepAlphaが受け取る前に失敗させ、同じCLIを再実行して、Gleaner側が1件のまま最初のIDとスライスを回収する。回収後の再送や同時呼出しでも登録は1件。 |
+| 2A-06 | 資料または設定の内容が変わった再送、登録コマンドの失敗、不正な成功応答、保存済みIDと食い違う成功応答で、エラーを返し新しい対応を確定しない。 |
+
 **2B　回収。** 待機、途中成果、完了、失敗を区別する。完了時は成果物・必須項目・資料参照を確認し、CLI から出典付きの結果を開けるようにする。
+
+### 2B の設計案 — 状態と成果の回収
+
+- `python -m deepalpha --data-dir DIR collect TASK_ID [--gleaner-command PATH]` で、初回サイクルに記録した Gleaner タスクを1回照会する。保存済みの設定ファイルとハッシュを使い、`gleaner --config CONFIG --json status --all` の `tasks.list` から同じ `task_id`、`project_id`、`workload` の1件を特定する。ID未確定、対象不明、設定の変更、応答の破損は終了1で診断を返し、最後に保存した回収結果を維持する。
+- 応答は DeepAlpha のタスクID・サイクル・スライスID、Gleaner のタスクID・原状態、`checkpoint_revision`、理由、下表の区分を含む JSON。正常に確認した待機・途中成果・失敗も照会の終了コードは0。
+
+| Gleaner の状態 | DeepAlpha の区分 |
+| --- | --- |
+| `queued`、`active`、`blocked` かつ `checkpoint_revision == 0` | `waiting`。原状態・理由・ブロック情報で待機・実行中・保留を識別する。 |
+| 同じ原状態で `checkpoint_revision > 0` | `partial`。途中成果の存在とリビジョンを表示する。現行の公開CLIはチェックポイント本文を返さない。 |
+| `succeeded` | 成果物の検証に成功した場合に `completed`。 |
+| `failed`、`cancelled`、`expired` | `failed`。原状態と理由を保持し、途中成果が残っていても失敗を優先する。 |
+
+- 完了時は設定の `paths.artifact_root` 内の `<gleaner-task-id>/result.json` を開く。ルート外を拒否し、UTF-8 JSON の `artifact_version: 1`、`task_id` の一致、`goal` と提出の問いの一致、空白でない `summary`、提出の必須項目を確認する。必須項目 `summary` は `fields.summary`、`source_references` はトップレベルの空でない文字列配列であり、全参照が提出の `payload.sources` に含まれることを確かめる。
+- 出典は提出に記録した配置先の参照を、DeepAlpha が取り込んだ添付の相対パスに対応付ける。CLI は成果と出典を返し、workspace は区分・理由・チェックポイントリビジョン・成果物参照とSHA-256を保存する。成功状態でも成果物の欠落・検証失敗があれば終了1とし、確認済みの回収結果を維持する。
+
+| ID | 受入条件 |
+| --- | --- |
+| 2B-01 | 隔離した実 `status` で登録直後の待機を読み、模擬応答で途中成果と失敗を区別する。終端の失敗は正しい理由と原状態を返す。 |
+| 2B-02 | `succeeded` と契約どおりの固定成果物から本文と出典を開き、別プロセスで再照会して同じ成果参照を取得する。 |
+| 2B-03 | 対象不明、成果物欠落、ID違い、必須項目欠落、提出外出典、ルート外参照は回収エラーになり、確認済みの結果を維持する。 |
 
 **受入**　通常のCLIから固定資料を提出し、途中保存後に同じ仕事を再開して結果を取得する。同じ提出を繰り返してもジョブは1件。模擬応答と実モデルの結果を個別に記録する。前回は手動のキュー登録と模擬応答による回収まで成功した。実環境では現在の Codex 版・接続・契約の状態を再確認する。復旧中も段階3・4の制御部分は模擬応答で開発できる。
 
