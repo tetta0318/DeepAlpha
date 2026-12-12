@@ -4,11 +4,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
 
+from .client import GleanerError
+from .collect import document_result, document_status
 from .enqueue import SubmissionError, enqueue_document, file_digest, stage_source, submission_target
 
 
 __all__ = [
-    "SubmissionError", "build_document_submission", "enqueue_document", "file_digest",
+    "GleanerError", "SubmissionError", "build_document_submission", "document_result",
+    "document_status", "enqueue_document", "file_digest",
     "stage_source", "submission_target", "validate_source_path",
 ]
 

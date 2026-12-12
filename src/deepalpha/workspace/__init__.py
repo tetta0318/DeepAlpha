@@ -141,6 +141,9 @@ class InitialSubmission:
             raise InvalidTaskRecord("Invalid Gleaner submission record.")
         return record
 
+    def save_collection(self, record: dict[str, object]) -> None:
+        _replace_json(self.cycle / "collection.json", record)
+
     def save(self, record: dict[str, object]) -> None:
         state_path = self.cycle / "state.json"
         state = _read_json(state_path)

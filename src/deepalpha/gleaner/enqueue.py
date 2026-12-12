@@ -4,13 +4,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
-import subprocess
 from tempfile import NamedTemporaryFile
 
+from .client import GleanerError, checked_config, run_command, valid_gleaner_task_id
 
-class SubmissionError(Exception):
+
+class SubmissionError(GleanerError):
     """A Gleaner submission could not be prepared or confirmed."""
 
 
@@ -64,36 +64,15 @@ def stage_source(root: Path, relative: str, source: Path, digest: str) -> None:
 def enqueue_document(
     command: str, config: Path, config_digest: str, submission: dict[str, object]
 ) -> tuple[str, bool]:
-    if hashlib.sha256(config.read_bytes()).hexdigest() != config_digest:
-        raise SubmissionError("Gleaner config changed before enqueue.")
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8") as payload:
-            json.dump(submission, payload, ensure_ascii=False)
-            payload.flush()
-            result = subprocess.run(
-                [command, "--config", str(config), "--json", "enqueue", payload.name],
-                capture_output=True, encoding="utf-8", timeout=60,
-            )
-    except (subprocess.TimeoutExpired, UnicodeError) as exc:
-        raise SubmissionError("Could not read a Gleaner enqueue response.") from exc
-    try:
-        response = json.loads(result.stdout)
-    except (ValueError, RecursionError):
-        response = {}
-    if result.returncode:
-        error = response.get("error") if isinstance(response, dict) else None
-        reason = error.get("message") if isinstance(error, dict) else None
-        raise SubmissionError(f"Gleaner enqueue failed: {reason or result.stderr.strip() or result.returncode}")
+    with NamedTemporaryFile(mode="w", encoding="utf-8") as payload:
+        json.dump(submission, payload, ensure_ascii=False)
+        payload.flush()
+        checked_config(config, config_digest)
+        response = run_command(command, config, "enqueue", payload.name)
     if (
-        not isinstance(response, dict)
-        or type(response.get("schema")) is not int
-        or response["schema"] != 1
-        or response.get("command") != "enqueue"
-        or response.get("ok") is not True
-        or response.get("project_id") != submission["project_id"]
+        response.get("project_id") != submission["project_id"]
         or response.get("workload") != "document-synthesis v1"
-        or not isinstance(response.get("task_id"), str)
-        or not re.fullmatch(r"[0-9a-f]{32}", response["task_id"])
+        or not valid_gleaner_task_id(response.get("task_id"))
         or type(response.get("duplicate")) is not bool
     ):
         raise SubmissionError("Invalid Gleaner enqueue response.")

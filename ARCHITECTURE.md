@@ -10,11 +10,14 @@ DeepAlpha/
 │   ├── __main__.py     Python パッケージの起動入口
 │   ├── cli/            ユーザー操作の入口
 │   ├── workflow/       タスク、サイクル、フェーズの進行
-│   │   └── submit.py    初回調査の提出と照合
+│   │   ├── submit.py    初回調査の提出と照合
+│   │   └── collect.py   初回調査の状態・成果回収
 │   ├── research/       調査・思考スライスの定義（予定）
 │   ├── workspace/      タスクの読み書きと再開
 │   └── gleaner/        外部 Gleaner との接続
-│       └── enqueue.py   資料配置と Gleaner CLI の呼び出し
+│       ├── client.py    Gleaner CLI の呼び出しと共通応答
+│       ├── enqueue.py   資料配置と登録
+│       └── collect.py   タスク照会と成果物の検証
 ├── tests/              実装と対応する単体テスト
 ├── config/             インスタンスの設定例
 └── docs/               要求仕様・設計・固定資料による試行
@@ -26,10 +29,10 @@ DeepAlpha/
 | --- | --- | --- | --- |
 | `__main__.py` | `python -m deepalpha` から CLI を起動する | cli | パッケージの起動 |
 | cli | `main` が作成・照会の引数を受け、結果を表示する | workflow | タスク作成・状況確認の操作 |
-| workflow | `create_task` と `show_task` で依頼を登録・照会し、`submit_task` で初回調査を提出する | workspace、gleaner（research は後続） | フェーズ移行、親子の集約、次のサイクルの開始 |
+| workflow | `create_task` と `show_task` で依頼を登録・照会し、`submit_task` と `collect_task` で初回調査の提出・回収を行う | workspace、gleaner（research は後続） | フェーズ移行、親子の集約、次のサイクルの開始 |
 | research | 各フェーズの目的と関連資料から、思考・調査の指示を組み立て、返された判断・証拠・次の問いを解釈する | 調査の要求と入力データ | スライスの入出力、終了判断に使う基準、報告の内容 |
-| workspace | `save_task` と `load_task` で依頼・状態を保存・再読込し、添付の取り込みとタスクの公開を管理する。`lock_initial_submission` で初回提出の記録を排他更新する | タスクのデータ領域 | ファイル配置、証拠への参照、引き継ぎの更新 |
-| gleaner | `build_document_submission` で資料参照を検証し、1スライスを document-synthesis v1 の提出データに変換する。`enqueue_document` で Gleaner CLI に登録し、応答を検証する | Gleaner の提出契約と公開CLI | 提出形式、冪等キー、資料配置、応答確認 |
+| workspace | `save_task` と `load_task` で依頼・状態を保存・再読込し、添付の取り込みとタスクの公開を管理する。`lock_initial_submission` で初回提出と回収結果の記録を排他更新する | タスクのデータ領域 | ファイル配置、証拠への参照、引き継ぎの更新 |
+| gleaner | `build_document_submission` で資料参照を検証し、1スライスを document-synthesis v1 の提出データに変換する。`enqueue_document` で Gleaner CLI に登録する。`document_status` と `document_result` で状態と成果を確認する | Gleaner の提出契約と公開CLI | 提出形式、冪等キー、資料配置、応答・成果物の確認 |
 
 4フェーズは workflow が管理する進行状態。フェーズ分けは前調査のまとめを受け取る思考1件を基本とする。本調査では思考が枝を作り、調査は葉として実行する。たとえば、まとめ中に資料の食い違いが判明したら、思考スライスが確認すべき問いを返す。workflow がそれを調査スライスとして投入し、完了後に報告の作成を再開する。利用枠の判定・実行時刻・試行の精算は Gleaner が担う。
 

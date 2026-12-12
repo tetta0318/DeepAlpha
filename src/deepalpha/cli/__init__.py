@@ -7,7 +7,7 @@ import sys
 
 from ..workflow import (
     EFFORTS, FORMATS, PRIORITIES, InvalidRequest, InvalidTaskId,
-    SubmissionError, create_task, show_task, submit_task,
+    GleanerError, collect_task, create_task, show_task, submit_task,
 )
 
 
@@ -29,6 +29,9 @@ def main(argv: list[str] | None = None) -> int:
     submit.add_argument("--gleaner-config", required=True, type=Path)
     submit.add_argument("--project-id", required=True)
     submit.add_argument("--gleaner-command", default="gleaner")
+    collect = commands.add_parser("collect")
+    collect.add_argument("task_id")
+    collect.add_argument("--gleaner-command", default="gleaner")
     args = parser.parse_args(argv)
 
     try:
@@ -41,15 +44,17 @@ def main(argv: list[str] | None = None) -> int:
             print(task_id)
         elif args.command == "show":
             print(json.dumps(show_task(args.data_dir, args.task_id)))
-        else:
+        elif args.command == "submit":
             response = submit_task(
                 args.data_dir, args.task_id, config=args.gleaner_config,
                 project_id=args.project_id, command=args.gleaner_command,
             )
             print(json.dumps(response))
+        else:
+            print(json.dumps(collect_task(args.data_dir, args.task_id, command=args.gleaner_command)))
     except (InvalidRequest, InvalidTaskId) as exc:
         parser.error(str(exc))
-    except (OSError, ValueError, SubmissionError) as exc:
+    except (OSError, ValueError, GleanerError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     return 0
