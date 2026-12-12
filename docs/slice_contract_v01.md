@@ -181,7 +181,7 @@ stop   : 「### 続行できない理由」に <stop_reason>
 
 ### 受理・拒否と再回収
 
-- 受理の書込み順は `decision.json`、`decision.md`、`next.json`、最後に `collection.json`（確定点）。3B は `collection.json` が `completed` で、`next.json` の `artifact_sha256` が一致する場合だけ子を投入する。
+- 受理の書込み順は `decision.json`、`next.json`、`decision.md`、最後に `collection.json`（確定点）。子のスライスIDを含む `decision.md` より先に、IDの再利用元である `next.json` を書く（`decision.md` の後・`next.json` の前で失敗すると再回収で別のIDが発行され、不変の `decision.md` と食い違うため。2026-12-13 に修正）。3B は `collection.json` が `completed` で、`next.json` の `artifact_sha256` が一致する場合だけ子を投入する。
 - 再回収で `next.json` が同じ `artifact_sha256` で存在すれば、子のスライスIDを再発行せずにそれを使う。受理済みの3ファイルは不変とし、内容が食い違えば保存しない。
 - 検証に失敗したら、子を作らず、`rejection.json`（`code`、`message`、`artifact`）と `collection.json`（`status: "rejected"`、`decision_error`）を保存する。`decision.*` と `next.json` は作らない。同じ成果物の再回収は同じ拒否を返す。
 - 最初に検証した成果物の `sha256`（受理・拒否とも）を固定し、以後異なる成果物を読んだら回収エラーとして既存の記録を保つ。拒否後の再試行（新しいスライスIDで思考をやり直すか）は 3B で決める。

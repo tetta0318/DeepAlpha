@@ -2,7 +2,7 @@
 
 ## 開発再開時の入口
 
-**3A・3B の設計を記録した（実装前）。** 契約は[スライスの入出力契約](slice_contract_v01.md)（未解決4点は推奨案で確定）、木は[問いの木の分岐と集約](question_tree_v01.md)（U1〜U9 は推奨案で設計）。実装順は 3A-1 → 3A-2 → 3B-1 → 3B-2 → 3B-3。**3A-1 はマージ済み**（候補 `fc9c222`、Sol の独立テスト63件と受入 3A-01〜10 合格、統合後 cli・gleaner・research・workspace 全成功）。軽微な残り：判断の題で U+2028/U+2029 が通る（3A-2 で拒否に直す）。2026-12-13 夜の進行中：3A-2 を Luna（Codex）がブランチ `task/3a2-thought` で実装、受入テストを Sol が先行準備。3B-1 を Luna（Codex）が `task/3b1-tree` で実装。3B の受入テストを Sol が先行準備。2B の実モデル完走確認（[保留の記録](#2b-の実モデル完走確認保留)）をテスト目的で再開。直前の 2B（`5e98c53`）は独立受入3件、統合後の CLI・workspace・gleaner テスト計15件成功。
+**3A・3B の設計を記録した（実装前）。** 契約は[スライスの入出力契約](slice_contract_v01.md)（未解決4点は推奨案で確定）、木は[問いの木の分岐と集約](question_tree_v01.md)（U1〜U9 は推奨案で設計）。実装順は 3A-1 → 3A-2 → 3B-1 → 3B-2 → 3B-3。**3A-1 はマージ済み**（候補 `fc9c222`、Sol の独立テスト63件と受入 3A-01〜10 合格、統合後 cli・gleaner・research・workspace 全成功）。軽微な残り：判断の題で U+2028/U+2029 が通る（3A-2 で拒否に直す）。2026-12-13 夜の進行中：3A-2（ブランチ `task/3a2-thought`）と 3B-1（`task/3b1-tree`）は Codex が ChatGPT の利用上限で未コミットのまま止まり、Luna（Sonnet）が同じ worktree で仕上げ中。3A-2 の受入テストを Sol が先行準備。Codex 0.177.3 への契約更新（運用者が選択肢 b を選択）を Sol が Gleaner のブランチ `ops/contract-0.177.3` で準備中。監視付きターンは ChatGPT の利用枠の回復後。3B の受入テストを Sol が先行準備。2B の実モデル完走確認（[保留の記録](#2b-の実モデル完走確認保留)）をテスト目的で再開。直前の 2B（`5e98c53`）は独立受入3件、統合後の CLI・workspace・gleaner テスト計15件成功。
 
 最初に読むのは [開発手順](../AGENTS.md)、[要求仕様のタスク作成](requirements.md#タスクの作成)、[構成案](../ARCHITECTURE.md)と本書の段階1。段階2からは[接続パイロット](gleaner_pilot_v01.md)の固定資料・提出形式・再現手順を再利用する。
 
@@ -122,6 +122,8 @@
 - Codex が `codex-cli 0.177.3` で、契約 `contract/status.json` が受け付けるのは `0.163.0` だけ（`binary_version_mismatch`）。
 - `codex.identity_fingerprint` が仮の値。2026-12-10 の `gleaner live identity` は `TransportClosed` で失敗した。
 - `execution_profile` と `codex.contract_status` が仮の値。隔離設定では時間帯の項目（`run_before_weekly_reset_hours`、`short_tail_minutes`、`kickstart`）を外す。kickstart は利用枠を消費する。
+
+**2026-12-13 夜の再開結果（実モデル実行0件）。** ユーザーがテスト目的のワーカー実行を許可し、経路は `run --once` の監視付き1件とした。前提のうち固定版（タグ `v0.2.0` を uv と python3.12 で `~/.local/share/gleaner/venv` に導入。python3.11・ensurepip がない環境では OPERATIONS.md の手順は失敗する）、本人確認（`live identity` 成功）、profile と contract_status は解消。隔離領域 `/tmp/claude-1000/sol-2b` で submit と `collect`（waiting）まで通った。`collect` にも `--gleaner-command` が必要。残る拒否理由は `binary_version_mismatch` と `schema_digest_drift` で、`--supervised-run` でも免除されない。解消には (a) Codex 0.163.0 を使う（全体の固定か隔離導入）か、(b) 運用者が 0.177.3 への契約更新を判断し監視付きターンで再検証するかを選ぶ。0.177.3 の probe 証跡は Gleaner のブランチ `ops/contract-0.177.3`（`371854e`、未マージ）にある。
 
 **未決：完了させる経路。** `submit` は通常の `enqueue` で登録するため、完了させられるのは通常ワーカー `gleaner run --once` だけで、`live run` には渡せない。確認を `run --once` の監視付き1件で行うか、`submit` に `live run` の経路を設けるかを決める。
 
