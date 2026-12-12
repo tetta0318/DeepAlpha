@@ -1,0 +1,31 @@
+"""Run the actual CLI with optional test-only UUIDs and stops at durable checkpoints."""
+
+import json
+import os
+import sys
+from unittest.mock import patch
+from uuid import UUID
+
+from deepalpha.cli import main
+from deepalpha.workflow import advance
+
+save = advance.save_state
+stop = os.environ["STOP_AFTER"]
+
+
+def checkpoint(directory, state):
+    save(directory, state)
+    if stop == "applied" and state["applied_decisions"]:
+        os._exit(91)
+    if stop == "prepared" and any(s["status"] == "prepared" for s in state["slices"]):
+        os._exit(92)
+
+
+if __name__ == "__main__":
+    advance.save_state = checkpoint
+    ids = iter(UUID(int=n, version=4) for n in json.loads(os.environ["TEST_IDS"]))
+    if os.environ["TEST_IDS"] != "[]":
+        with patch("deepalpha.workflow.advance.uuid4", side_effect=ids), \
+                patch("deepalpha.workflow.thought.uuid4", side_effect=ids):
+            sys.exit(main())
+    sys.exit(main())

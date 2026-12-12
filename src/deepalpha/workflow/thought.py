@@ -1,4 +1,4 @@
-"""Validate and persist a completed thought root under the submission lock."""
+"""Validate and persist a completed thought slice under the submission lock."""
 
 from uuid import uuid4
 

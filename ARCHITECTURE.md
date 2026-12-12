@@ -10,8 +10,9 @@ DeepAlpha/
 │   ├── __main__.py     Python パッケージの起動入口
 │   ├── cli/            ユーザー操作の入口
 │   ├── workflow/       タスク、サイクル、フェーズの進行
-│   │   ├── submit.py    初回調査の提出と照合
-│   │   ├── collect.py   初回調査の状態・成果回収
+│   │   ├── advance.py   問いの木の進行と目次の再生成
+│   │   ├── submit.py    スライスの資料配置・提出と照合
+│   │   ├── collect.py   スライスの状態・成果回収
 │   │   └── tree.py      問いの木の記録と状態遷移
 │   ├── research/       調査・思考スライスの指示・判断の契約（標準ライブラリのみ）
 │   │   ├── spec.py      スライス指示の生成・検証
@@ -36,9 +37,12 @@ DeepAlpha/
 | `__main__.py` | `python -m deepalpha` から CLI を起動する | cli | パッケージの起動 |
 | cli | `main` が作成・照会の引数を受け、結果を表示する | workflow | タスク作成・状況確認の操作 |
 | workflow | `create_task` と `show_task` で依頼を登録・照会し、`submit_task`（`kind` は research か thought）と `collect_task`（保存済みの種類で回収）で初回の根の提出・回収を行う。思考の判断の検証と保存は `thought.py` | workspace、gleaner、research | フェーズ移行、親子の集約、次のサイクルの開始 |
+| workflow/advance.py | `advance_tree` はサイクルロック内で回収・判断適用・結果保存・スライス準備・登録を1巡する。`show_tree` は目次を再生成してパスと状態を返す。CLI は `advance TASK_ID` と `tree TASK_ID` | workflow の遷移・提出・回収、workspace、research、gleaner | 進行順、3A の根からの開始、登録中断からの復旧 |
+| workflow/submit.py・collect.py | `prepare_submission` が指示・資料・入力サイズとハッシュを確定し、`register_submission` が保存した提出を照合する。`collect_slice` がスライスごとの回収を行い、思考の受理・拒否は thought.py が記録する | workspace、research、gleaner | 根と子の提出、試行間での入力の再利用、Gleaner 成果の取り込み |
+| tests/support | `Scenario` が固定成果物と CLI プロセスを用意する。fake_gleaner.py は登録キーと状態を保持し、run_cli.py は保存後の停止を再現する | 標準ライブラリ、テスト対象の CLI | 進行の結合テスト、停止点と再開 |
 | workflow/tree.py | `workflow.tree` の `new_tree` で根を初期化し、`apply_next`・`collect_node`・`abandon_blocked` で判断・回収結果を反映する。`executable`・`prepare_slice`・`mark_submitted` で回と試行を進め、`input_sha256` で入力を識別する | 標準ライブラリのみ | 親子と依存、再開入力の順序、再試行と終端の条件 |
 | research | `root_research_spec`・`root_thought_spec`・`child_spec`・`resume_spec`・`validate_spec` でスライス指示を作り検証し、`render_brief`・`thought_goal` で思考の資料と goal を作る。`parse_decision` で判断を検証し、`plan_next`・`render_decision_record` で次の行動と判断記録を作る。Gleaner の配置規則も保存も知らず、パスは呼び出し側から受け取る（[契約](docs/slice_contract_v01.md)） | 標準ライブラリのみ | スライスの入出力、判断の形式と検証、判断記録の文面 |
-| workspace | `save_task` と `load_task` で依頼・状態を保存・再読込し、添付の取り込みとタスクの公開を管理する。`lock_initial_submission` で初回提出と回収結果の記録を排他更新する。スライスごとの `spec.json`・`brief.md`・`decision.*`・`next.json`・`rejection.json` は `slice_file`・`write_slice_file`・`read_slice_file` で保存し、`input_file` で添付とスライスのファイルを解決する | タスクのデータ領域 | ファイル配置、証拠への参照、引き継ぎの更新 |
+| workspace | `save_task` と `load_task` で依頼・状態を保存・再読込し、添付の取り込みとタスクの公開を管理する。`lock_initial_submission` で初回提出と回収結果の記録を排他更新する。スライスごとの `spec.json`・`brief.md`・`decision.*`・`next.json`・`rejection.json`・`submission.json`・`collection.json`・`result.md` は `slice_file`・`write_slice_file`・`read_slice_file` で保存し、`input_file` で添付とスライスのファイルを解決する | タスクのデータ領域 | ファイル配置、証拠への参照、引き継ぎの更新 |
 | workspace/tree.py | `lock_tree` でサイクルのロックを取り、`load_state`・`save_state`（アトミック置換）で木の状態を読み書きする。`write_result` で終端ノードの `result.md` を1度だけ書き（異なる内容は `ResultConflict`）、`regenerate_index` でまとめ・`tree.md`・`context.md` を状態から再生成する。状態は dict で受け取る。公開入口は workspace の `__init__`（`task_directory` を含む） | 標準ライブラリのみ（research・workflow・cli を import しない） | 木の保存形式、result.md・まとめ・目次の文面 |
 | gleaner | `build_document_submission` で資料参照を検証し、1スライスを document-synthesis v1 の提出データに変換する（必須項目 `required_fields` と `slices` を指定でき、既定は調査用）。`enqueue_document` で Gleaner CLI に登録する。`document_status` と `document_result` で状態と成果を確認する | Gleaner の提出契約と公開CLI | 提出形式、冪等キー、資料配置、応答・成果物の確認 |
 

@@ -1,4 +1,4 @@
-"""Submit the initial root slice and reconcile its Gleaner task ID."""
+"""Prepare immutable slice inputs and register or replay their Gleaner payloads."""
 
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -9,6 +9,7 @@ from ..gleaner import (
 )
 from ..research import render_brief, root_research_spec, root_thought_spec, thought_goal
 from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission
+from .tree import input_sha256
 
 
 def _slice_id(saved: dict[str, object] | None) -> str:
@@ -59,49 +60,18 @@ def submit_task(
         spec = build_spec(
             task_id=task_id, slice_id=slice_id, question=task["request"], attachments=attachments,
         )
-        paths = {
-            item["path"]: f"deepalpha/{task_id}/1/{slice_id}/{item['path']}"
-            for item in spec["inputs"]
-        }
-        question = spec["question"]
-        options = {}
-        workspace.write_slice_file(slice_id, "spec.json", spec, immutable=True)
-        if kind == "thought":
-            brief = render_brief(spec, request=task["request"], conditions=task, paths=paths)
-            workspace.write_slice_file(slice_id, "brief.md", brief, immutable=True)
-            question = thought_goal(spec, paths[spec["inputs"][0]["path"]])
-            options["slices"] = ["whole-section"]
-        sources = {path: workspace.input_file(relative) for relative, path in paths.items()}
-        digests = {path: file_digest(source) for path, source in sources.items()}
-        if saved is not None and saved.get("source_sha256") != digests:
-            raise SubmissionError("Saved submission sources have changed.")
-        for path, source in sources.items():
-            stage_source(root, path, source, digests[path])
-
-        submission = build_document_submission(
-            project_id=project_id, task_id=task_id, cycle=1, slice_id=slice_id,
-            question=question, source_root=root, sources=list(sources),
-            required_fields=spec["outputs"], **options,
-        )
-        key = submission["idempotency_key"]
-        known_id = saved.get("gleaner_task_id") if saved is not None else None
-        record = {
-            **target,
-            "slice_id": slice_id,
-            "idempotency_key": key,
-            "submission": submission,
-            "source_sha256": digests,
-            "gleaner_task_id": known_id,
-        }
-        if kind == "thought":
-            record["kind"] = kind
-        if saved is not None and saved != record:
-            raise SubmissionError("Saved submission contents have changed.")
-        workspace.save(record)
-        gleaner_task_id, duplicate = enqueue_document(command, config_path, config_digest, submission)
-        if known_id is not None and known_id != gleaner_task_id:
-            raise SubmissionError("Gleaner task ID differs from the saved task ID.")
-        workspace.save({**record, "gleaner_task_id": gleaner_task_id})
+        record, metrics = prepare_submission(workspace, task, spec, target, project_id)
+        known_id = saved.get("gleaner_task_id") if saved else None
+        record["gleaner_task_id"] = known_id
+        if saved is not None:
+            # Records from 2A/3A predate byte counts.
+            upgraded = {key: record[key] for key in ("source_bytes", "input_bytes")}
+            if {**upgraded, **saved} != record:
+                raise SubmissionError("Saved submission contents have changed.")
+        workspace.save(record, metrics)
+        gleaner_task_id, duplicate = register_submission(record, command)
+        workspace.save({**record, "gleaner_task_id": gleaner_task_id}, metrics)
+        key = record["idempotency_key"]
 
     return {
         "task_id": task_id,
@@ -112,3 +82,64 @@ def submit_task(
         "duplicate": duplicate,
         **({"kind": kind} if kind == "thought" else {}),
     }
+
+
+def prepare_submission(workspace, task, spec, target, project_id, *, source_slice_id=None):
+    """Freeze a slice's spec, sources and registration payload before enqueue."""
+    task_id, slice_id = spec["task_id"], spec["slice_id"]
+    kind = spec["kind"]
+    source_id = source_slice_id or slice_id
+    root = Path(target["source_root"])
+    paths = {i["path"]: f"deepalpha/{task_id}/1/{source_id}/{i['path']}" for i in spec["inputs"]}
+    workspace.write_slice_file(slice_id, "spec.json", spec, immutable=True)
+    question = spec["question"]
+    options = {}
+    if kind == "thought":
+        brief = render_brief(spec, request=task["request"], conditions=task, paths=paths)
+        workspace.write_slice_file(slice_id, "brief.md", brief, immutable=True)
+        question = thought_goal(spec, paths[spec["inputs"][0]["path"]])
+        options["slices"] = ["whole-section"]
+    elif spec["parent_slice_id"]:
+        parts = [question, *spec["completion"]]
+        # All three fields together can occupy the entire 2000-character goal.
+        separator = "\n" if sum(map(len, parts)) + len(parts) - 1 <= 2000 else ""
+        question = separator.join(parts)
+
+    digests, sizes = {}, {}
+    for relative, path in paths.items():
+        source = workspace.input_file(relative)
+        digests[path] = file_digest(source)
+        stage_source(root, path, source, digests[path])
+        sizes[path] = (root / path).stat().st_size
+    submission = build_document_submission(
+        project_id=project_id, task_id=task_id, cycle=1, slice_id=slice_id,
+        question=question, source_root=root, sources=list(paths.values()),
+        required_fields=spec["outputs"], **options,
+    )
+    total = sum(sizes.values())
+    record = {
+        **target, "slice_id": slice_id, "idempotency_key": submission["idempotency_key"],
+        "submission": submission, "source_sha256": digests, "source_bytes": sizes,
+        "input_bytes": total, "gleaner_task_id": None,
+    }
+    if kind == "thought":
+        record["kind"] = kind
+    if source_slice_id:
+        record["source_slice_id"] = source_slice_id
+    metrics = {"input_bytes": total, "input_sha256": input_sha256(
+        spec["inputs"], {p: digests[v] for p, v in paths.items()})}
+    return record, metrics
+
+
+def register_submission(record, command):
+    """Replay the frozen payload and reconcile an already confirmed external ID."""
+    source_root = Path(record["source_root"])
+    for path, expected in record["source_sha256"].items():
+        source = source_root / path
+        if source.resolve() != source or file_digest(source) != expected:
+            raise SubmissionError(f"Staged source has changed: {path}")
+    task_id, duplicate = enqueue_document(command, Path(record["gleaner_config"]),
+                                          record["gleaner_config_sha256"], record["submission"])
+    if record["gleaner_task_id"] not in (None, task_id):
+        raise SubmissionError("Gleaner task ID differs from the saved task ID.")
+    return task_id, duplicate

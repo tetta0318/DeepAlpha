@@ -7,7 +7,7 @@ import sys
 
 from ..workflow import (
     EFFORTS, FORMATS, PRIORITIES, InvalidRequest, InvalidTaskId,
-    GleanerError, collect_task, create_task, show_task, submit_task,
+    GleanerError, advance_tree, show_tree, collect_task, create_task, show_task, submit_task,
 )
 
 
@@ -30,9 +30,11 @@ def main(argv: list[str] | None = None) -> int:
     submit.add_argument("--kind", choices=("research", "thought"), default="research")
     submit.add_argument("--project-id", required=True)
     submit.add_argument("--gleaner-command", default="gleaner")
-    collect = commands.add_parser("collect")
-    collect.add_argument("task_id")
-    collect.add_argument("--gleaner-command", default="gleaner")
+    commands.add_parser("tree").add_argument("task_id")
+    for name in ("advance", "collect"):
+        subparser = commands.add_parser(name)
+        subparser.add_argument("task_id")
+        subparser.add_argument("--gleaner-command", default="gleaner")
     args = parser.parse_args(argv)
 
     try:
@@ -51,8 +53,11 @@ def main(argv: list[str] | None = None) -> int:
                 project_id=args.project_id, command=args.gleaner_command, kind=args.kind,
             )
             print(json.dumps(response))
+        elif args.command == "tree":
+            print(json.dumps(show_tree(args.data_dir, args.task_id)))
         else:
-            print(json.dumps(collect_task(args.data_dir, args.task_id, command=args.gleaner_command)))
+            action = advance_tree if args.command == "advance" else collect_task
+            print(json.dumps(action(args.data_dir, args.task_id, command=args.gleaner_command)))
     except (InvalidRequest, InvalidTaskId) as exc:
         parser.error(str(exc))
     except (OSError, ValueError, GleanerError) as exc:

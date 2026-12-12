@@ -121,13 +121,15 @@ def _replace_json(path: Path, record: dict[str, object]) -> None:
     _replace_text(path, json.dumps(record, ensure_ascii=False) + "\n")
 
 
-_SLICE_FILES = {"spec.json", "brief.md", "decision.json", "decision.md", "next.json", "rejection.json"}
+_SLICE_FILES = {"spec.json", "brief.md", "decision.json", "decision.md", "next.json", "rejection.json",
+                "submission.json", "collection.json", "result.md"}
 
 
 class InitialSubmission:
     """Store the durable registration and cycle state under one task lock."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, slice_id: str | None = None) -> None:
+        self.slice_id = slice_id
         self.directory = directory
         self.cycle = directory / "cycles" / "1"
 
@@ -180,9 +182,20 @@ class InitialSubmission:
             return self.slice_file(parts[3], parts[4])
         raise InvalidTaskRecord("Invalid task input reference.")
 
+    def _record_path(self, name: str) -> Path:
+        if self.slice_id is None:
+            return self.cycle / name
+        return self.slice_file(self.slice_id, name)
+
+    def cycle_state(self) -> dict:
+        state = _read_json(self.cycle / "state.json")
+        if not isinstance(state, dict) or not isinstance(state.get("slices"), list):
+            raise InvalidTaskRecord("Invalid cycle state.")
+        return state
+
     def load_collection(self) -> dict | None:
         try:
-            record = _read_json(self.cycle / "collection.json")
+            record = _read_json(self._record_path("collection.json"))
         except FileNotFoundError:
             return None
         if not isinstance(record, dict):
@@ -191,7 +204,7 @@ class InitialSubmission:
 
     def load(self) -> dict[str, object] | None:
         try:
-            record = _read_json(self.cycle / "submission.json")
+            record = _read_json(self._record_path("submission.json"))
         except FileNotFoundError:
             return None
         if not isinstance(record, dict):
@@ -199,25 +212,18 @@ class InitialSubmission:
         return record
 
     def save_collection(self, record: dict[str, object]) -> None:
-        _replace_json(self.cycle / "collection.json", record)
+        _replace_json(self._record_path("collection.json"), record)
 
-    def save(self, record: dict[str, object]) -> None:
-        state_path = self.cycle / "state.json"
-        state = _read_json(state_path)
-        if not isinstance(state, dict) or not isinstance(state.get("slices"), list):
-            raise InvalidTaskRecord("Invalid cycle state.")
-        slices = [
-            entry for entry in state["slices"]
-            if not isinstance(entry, dict) or entry.get("slice_id") != record["slice_id"]
-        ]
-        slices.append({
-            "slice_id": record["slice_id"],
-            "kind": record.get("kind", "research"),
-            "idempotency_key": record["idempotency_key"],
-            "gleaner_task_id": record["gleaner_task_id"],
-        })
-        _replace_json(self.cycle / "submission.json", record)
-        _replace_json(state_path, {**state, "slices": slices})
+    def save(self, record: dict, metrics: dict | None = None) -> None:
+        _replace_json(self._record_path("submission.json"), record)
+        state = self.cycle_state()
+        entry = next((s for s in state["slices"] if s["slice_id"] == record["slice_id"]), None)
+        if entry is None:
+            entry = {"slice_id": record["slice_id"]}
+            state["slices"].append(entry)
+        entry.update(kind=record.get("kind", "research"), idempotency_key=record["idempotency_key"],
+                     gleaner_task_id=record["gleaner_task_id"], **(metrics or {}))
+        save_state(self.directory, state)
 
 
 @contextmanager
