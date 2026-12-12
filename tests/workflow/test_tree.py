@@ -61,10 +61,9 @@ class TreeTests(TestCase):
     def test_research_leaf(self):  # 3B-02
         state = start(decide(initial(), ROOT, "spawn", children=[child(3)]), uid(3))
         forged = decide(state, uid(3), "spawn", children=[child(4)])
-        self.assertEqual(forged["nodes"][uid(3)]["reason"], "tree_parent_not_thought")
-        self.assertEqual(len(forged["nodes"]), 2)
-        self.assertEqual(len(forged["slices"]), 2)
-        state = tree.collect_node(state, collection(uid(3), fields={"decision_json": {"action": "spawn"}}))
+        self.assertEqual(forged, state)
+        state = tree.collect_node(forged, collection(uid(3), fields={"decision_json": {"action": "spawn"}}))
+        self.assertEqual(state["nodes"][uid(3)]["status"], "answered")
         state = start(state, ROOT, uid(5))
         state = decide(state, ROOT, "answer", answer="Done")
         self.assertEqual(state["tree"]["status"], "answered")

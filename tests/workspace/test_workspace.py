@@ -7,7 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from deepalpha.workflow import create_task, show_task
-from deepalpha.workspace import InvalidTaskRecord
+from deepalpha.workspace import InvalidTaskRecord, lock_initial_submission
 
 
 class WorkspaceTests(TestCase):
@@ -58,3 +58,27 @@ class WorkspaceTests(TestCase):
             with self.assertRaises(FileNotFoundError):
                 show_task(data_dir, str(second))
             self.assertEqual(show_task(data_dir, first)["request"], "First")
+
+    def test_slice_files_and_inputs(self):  # 3A-2 storage
+        with TemporaryDirectory() as directory:
+            data_dir = Path(directory)
+            task_id = create_task(data_dir, "Request")
+            slice_id = str(uuid4())
+            with lock_initial_submission(data_dir, task_id) as workspace:
+                workspace.write_slice_file(slice_id, "spec.json", {"a": 1}, immutable=True)
+                workspace.write_slice_file(slice_id, "spec.json", {"a": 1}, immutable=True)
+                with self.assertRaises(InvalidTaskRecord):
+                    workspace.write_slice_file(slice_id, "spec.json", {"a": 2}, immutable=True)
+                workspace.write_slice_file(slice_id, "brief.md", "one", immutable=False)
+                workspace.write_slice_file(slice_id, "brief.md", "two", immutable=False)
+                self.assertEqual(workspace.read_slice_file(slice_id, "spec.json"), {"a": 1})
+                self.assertEqual(workspace.read_slice_file(slice_id, "brief.md"), "two")
+                relative = f"cycles/1/slices/{slice_id}/brief.md"
+                self.assertEqual(workspace.input_file(relative), workspace.slice_file(slice_id, "brief.md"))
+                for name in ("other.json", "../spec.json"):
+                    with self.assertRaises(InvalidTaskRecord):
+                        workspace.slice_file(slice_id, name)
+                for bad in ["../x", "cycles/1/slices/not-a-uuid/spec.json", "attachments", "attachments/../task.json",
+                            f"cycles/1/slices/{slice_id}/evil.json", "a\\b", ""]:
+                    with self.subTest(bad=bad), self.assertRaises(InvalidTaskRecord):
+                        workspace.input_file(bad)

@@ -95,6 +95,11 @@ class FailureTests(TestCase):
                             "decision_version_unsupported")
         self.assertCode({"action": "answer"}, "decision_version_unsupported")
 
+    def test_title_rejects_unicode_line_separators(self):
+        for separator in ("\u2028", "\u2029"):
+            with self.subTest(separator=repr(separator)):
+                self.assertCode({**fixture("answer"), "title": "a" + separator + "b"}, "decision_schema_invalid")
+
     def test_schema(self):  # 3A-08
         answer, stop = fixture("answer"), fixture("stop")
         extra = {**answer, "unknown": 1}
