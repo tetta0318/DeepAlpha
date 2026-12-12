@@ -7,8 +7,21 @@ import sys
 
 from ..workflow import (
     EFFORTS, FORMATS, PRIORITIES, InvalidRequest, InvalidTaskId,
-    GleanerError, advance_tree, show_tree, collect_task, create_task, show_task, submit_task,
+    GleanerError, advance_tree, run_cycle, show_tree, collect_task, create_task, show_task, submit_task,
 )
+
+
+def _run(args) -> int:
+    try:
+        result = run_cycle(
+            args.data_dir, args.task_id, config=args.gleaner_config, project_id=args.project_id,
+            command=args.gleaner_command, max_steps=args.max_steps, poll_seconds=args.poll_seconds,
+        )
+    except (OSError, ValueError, GleanerError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result))
+    return 0 if result["status"] == "closed" else 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,6 +43,13 @@ def main(argv: list[str] | None = None) -> int:
     submit.add_argument("--kind", choices=("research", "thought"), default="research")
     submit.add_argument("--project-id", required=True)
     submit.add_argument("--gleaner-command", default="gleaner")
+    run = commands.add_parser("run")
+    run.add_argument("task_id")
+    run.add_argument("--gleaner-config", type=Path)
+    run.add_argument("--project-id")
+    run.add_argument("--gleaner-command", default="gleaner")
+    run.add_argument("--max-steps", type=int, default=120)
+    run.add_argument("--poll-seconds", type=float, default=5.0)
     commands.add_parser("tree").add_argument("task_id")
     for name in ("advance", "collect"):
         subparser = commands.add_parser(name)
@@ -37,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
         subparser.add_argument("--gleaner-command", default="gleaner")
     args = parser.parse_args(argv)
 
+    if args.command == "run":
+        return _run(args)
     try:
         if args.command == "create":
             task_id = create_task(

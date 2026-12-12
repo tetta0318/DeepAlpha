@@ -1,0 +1,64 @@
+"""Drive the run command through separate CLI processes with a stateful fake Gleaner."""
+
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from support import FAKE, Scenario
+from support.auto import Responder, script
+
+
+class RunCliTests(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.case = Scenario(Path(tmp.name))
+        self.case.source.write_text("対象は中央館。")
+        self.case.task = self.case.cli("create", "夜間開館は？", "--attach", str(self.case.source)).stdout.strip()
+        self.case.directory = self.case.root / "data/tasks" / self.case.task
+        self.case.cycle = self.case.directory / "cycles/1"
+        self.responder = Responder(self.case, script, "対象は中央館。")
+
+    def run_cli(self, *extra, first=False):
+        args = ["run", self.case.task, "--gleaner-command", FAKE, "--poll-seconds", "0.01", *extra]
+        if first:
+            args += ["--gleaner-config", str(self.case.config), "--project-id", "test"]
+        return self.case.cli(*args, check=False)
+
+    def test_first_run_and_resume(self):  # 4B-07, 4B-08
+        done = self.run_cli("--max-steps", "2", first=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        report = json.loads(done.stdout)
+        self.assertEqual((report["status"], report["steps"]), ("step_limit", 2))
+        self.assertIn(report["phase"], {"preliminary", "planning", "research", "synthesis"})
+        for _ in range(60):
+            self.responder()
+            done = self.run_cli("--max-steps", "2")
+            if done.returncode != 2:
+                break
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual((result["status"], result["kind"]), ("closed", "answered"))
+        self.assertTrue((self.case.cycle / "report.md").is_file())
+        again = self.run_cli()
+        self.assertEqual((again.returncode, json.loads(again.stdout)["report"]), (0, result["report"]))
+
+    def test_errors_exit_one(self):  # 4B-09
+        for extra, first in ((("--max-steps", "0"), True), (("--poll-seconds", "0"), True),
+                             (("--poll-seconds", "inf"), True), ((), False)):
+            done = self.run_cli(*extra, first=first)
+            self.assertEqual(done.returncode, 1, (extra, done.stderr))
+            self.assertTrue(done.stderr.startswith("Error:"))
+            self.assertEqual(done.stdout, "")
+        self.assertNotIn("single_cycle", json.loads((self.case.cycle / "state.json").read_text()))
+
+    def test_failed_tree_exits_one(self):
+        self.run_cli("--max-steps", "1", first=True)
+        self.case.status(self.case.task, "cancelled")
+        done = self.run_cli()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("failed", done.stderr)
+        self.assertFalse((self.case.cycle / "report.md").exists())
