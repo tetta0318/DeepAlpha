@@ -57,11 +57,11 @@ def collect_decision(
         "slice_id": slice_id, "artifact": artifact, "decision": decision,
     }
     workspace.write_slice_file(slice_id, "decision.json", decision_record, immutable=True)
-    # Until next.json publishes the UUIDs, an interrupted draft may contain unused IDs.
-    workspace.write_slice_file(
-        slice_id, "decision.md", render_decision_record(spec, decision, plan), immutable=saved_plan,
-    )
+    # next.json precedes decision.md so child IDs are fixed before any record shows them.
     workspace.write_slice_file(slice_id, "next.json", plan, immutable=True)
+    workspace.write_slice_file(
+        slice_id, "decision.md", render_decision_record(spec, decision, plan), immutable=True,
+    )
     directory = next_path.parent.relative_to(workspace.directory.resolve())
     collection.update(
         summary=result["fields"]["summary"],

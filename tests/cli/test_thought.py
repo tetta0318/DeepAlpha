@@ -266,3 +266,25 @@ class ThoughtTests(TestCase):
                 collected = json.loads(response.stdout)
                 self.assertEqual((collected["status"], collected["kind"]), (category, "thought"))
                 self.assertNotIn("decision", collected)
+
+    def test_interrupted_before_decision_record_reuses_child_ids(self):  # 3A-15
+        self.submit_thought()
+        self.write_artifact(self.decision())
+        real = InitialSubmission.write_slice_file
+
+        def fail_on_record(workspace, slice_id, name, data, *, immutable):
+            if name == "decision.md":
+                raise OSError("interrupted")
+            real(workspace, slice_id, name, data, immutable=immutable)
+
+        with patch.object(InitialSubmission, "write_slice_file", fail_on_record):
+            with self.assertRaises(OSError):
+                collect_task(self.data, self.task_id, command=str(self.fake))
+        self.assertFalse(self.slice_file("decision.md").exists())
+        planned = json.loads(self.slice_file("next.json").read_text())["children"]
+        response = self.collect()
+        self.assertEqual(response.returncode, 0, response.stderr)
+        collected = json.loads(response.stdout)
+        self.assertEqual([c["slice_id"] for c in collected["decision"]["children"]],
+                         [c["slice_id"] for c in planned])
+        self.assertIn(planned[0]["slice_id"], self.slice_file("decision.md").read_text(encoding="utf-8"))
