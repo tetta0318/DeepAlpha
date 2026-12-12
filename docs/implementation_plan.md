@@ -2,7 +2,7 @@
 
 ## 開発再開時の入口
 
-**段階3は完了（2026-12-14 未明）。** 3A（契約、`slice_contract_v01.md`）と 3B（木、`question_tree_v01.md`）をすべてマージ済み。3B-3 は Codex 実装（`908e538` でマージ）、Sol の受入スイート（`/tmp/claude-1000/sol-3b/run.sh <commit> all`）で selftest 6・unit1 32・unit2 15 合格、unit3 21件中4件の失敗はすべて故障注入 `seq=1` が根の `submit` に当たるテスト側の番号付けの誤り（`advance` の登録への注入 `seq≥2` は合格）。**2B は実モデルで完走**（[記録](#2b-の実モデル完走確認保留)）。Gleaner の契約は codex-cli 0.177.3（Gleaner main `a3c3b64`）。**段階4の設計をマージ**（[単発の一周](single_cycle_v01.md)、受入 4A-01〜05・4B-01〜09、未解決 U1〜U5 は推奨案）。次は 4A-1 → 4A-2 → 4B-1 → 4B-2。**4A-1・4A-2 はマージ済み**（`5a0d830`。Sol の受入テスト `/tmp/claude-1000/sol-4/run.sh <commit> [selftest u4a1 u4a2 u4b1 u4b2 3b]` で u4a1 14件・u4a2 11件・3B 回帰すべて合格）。検証で設計の誤りを修正：添付の上限 47→38（回3以降が入力50件を超えるため）、待機の「進展」は `state.json` のスライス状態で判定。**段階4の実装は完了（2026-12-14 朝）。** 4B-1（`770aac8`）と 4B-2（`run`、`ccd36c9`）をマージ。Sol の段階4スイート（`/tmp/claude-1000/sol-4/run.sh <commit> selftest u4a1 u4a2 u4b1 u4b2 3b`）で selftest 4・u4a1 14・u4a2 12・u4b1 15・u4b2 18・3B 回帰 6/32/15/21 すべて合格。使い方は `python -m deepalpha --data-dir DIR run TASK_ID --gleaner-config CONFIG --project-id PROJECT [--gleaner-command PATH] [--max-steps 120] [--poll-seconds 5]`（終了 0＝確定、2＝上限到達、1＝失敗）。**次は段階4の実モデルでの節目**（[単発の一周](single_cycle_v01.md#実モデルでの節目)：固定資料で実モデルで一周し、最終報告を原資料と照合する。ChatGPT の利用枠を消費する）。Codex は git にコミットできないため、Codex の実装はリーダーが worktree でコミットする。
+**段階1〜4は完了（2026-12-13）。** 段階3（3A 契約 `slice_contract_v01.md`、3B 木 `question_tree_v01.md`）と段階4（[単発の一周](single_cycle_v01.md)、4A-1〜4B-2）をマージ済み。段階4の自動受入は Sol のスイート（`/tmp/claude-1000/sol-4/run.sh <commit> selftest u4a1 u4a2 u4b1 u4b2 3b`）で selftest 4・u4a1 14・u4a2 12・u4b1 15・u4b2 18・3B 回帰 6/32/15/21 すべて合格。**段階4の実モデルでの節目に合格（2026-12-13 朝）**：DeepAlpha `7f9e56e`・Gleaner 0.2.0・codex-cli 0.177.3 で夜間開館資料の一周を `run` で閉じ、報告の主張18件・根拠の注記4件・未確認点3件をすべて原資料と照合して不合格0件（[記録](records/stage4_real_run_20261213/verdict.md)）。使い方は `python -m deepalpha --data-dir DIR run TASK_ID --gleaner-config CONFIG --project-id PROJECT [--gleaner-command PATH] [--max-steps 120] [--poll-seconds 5]`（終了 0＝確定、2＝上限到達で同じコマンドで再開、1＝失敗）。`run` は登録・照会・進行だけで、ジョブはワーカー `gleaner run --once` が処理する。Gleaner の契約は codex-cli 0.177.3、運用の仮想環境は Python 3.15.2（`~/.local/share/gleaner/venv`、v0.2.0）。**次は段階5〜7**：設計の初稿は `task/5-design`・`task/6-design`・`task/7-design` にあり、Codex の敵対的レビューを反映してからマージし、実装に入る。Codex は git にコミットできないため、Codex の成果はリーダーが worktree でコミットする。
 
 最初に読むのは [開発手順](../AGENTS.md)、[要求仕様のタスク作成](requirements.md#タスクの作成)、[構成案](../ARCHITECTURE.md)と本書の段階1。段階2からは[接続パイロット](gleaner_pilot_v01.md)の固定資料・提出形式・再現手順を再利用する。
 
@@ -188,6 +188,13 @@ Gleaner `3d5986c` の結果検証・成果物書込をオフラインで確認�
 ユーザー判断が必要な点は[未解決事項](single_cycle_v01.md#未解決事項)にあり、推奨案で進める。
 
 [単位別の変更ファイル](single_cycle_v01.md#モジュールと実装単位)・[自動受入](single_cycle_v01.md#受入条件)・[実モデルでの節目](single_cycle_v01.md#実モデルでの節目)を参照する。
+
+### 4 の実モデルでの節目（2026-12-13 合格）
+
+[記録](records/stage4_real_run_20261213/record.md)・[照合表](records/stage4_real_run_20261213/verification.md)・[判定](records/stage4_real_run_20261213/verdict.md)・[報告](records/stage4_real_run_20261213/report.md)（sha256 `d973d671…eab59`）。DeepAlpha `7f9e56e`、Gleaner 0.2.0（`b545b29`、契約は Gleaner main `a3c3b64`）、codex-cli 0.177.3。standard・report、夜間開館資料1件。`run` は終了2を10回の後に終了0（answered）。フェーズは preliminary → planning → research → synthesis → closed、根の回2で枝3件。拒否・失敗・再試行0件、実モデルのターン10件（Gleaner の計上 1100 bp、うち前調査に5ターン）。
+
+- 枝1件の Gleaner 試行が週間枠の差分 100 bp 未満で精算 `ambiguous_zero_delta` になり、ワーカーが後続を出さなくなった。Sol が OPERATIONS.md の正規手順 `reconcile --conservative-charge-bp 200`（予約全額）で照合した。ゲート・契約・本人確認は変えていない。無人運転ではこの停止に運用者が要る（Gleaner 側の未決のポリシー）。
+- 改善候補：O1 待機中スライスの Gleaner 側の理由を `run` の出力に出す（段階5の G6 で扱う）、O2 根の回1の `collection.json` の配置を文書化、O3 前調査の費用（U4 の見直し材料）、O4 統合で条件形が落ちる文言（自動検査の対象外）。
 
 ## 5. 中断・再開と大規模化
 
