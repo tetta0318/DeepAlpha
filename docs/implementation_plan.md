@@ -2,7 +2,7 @@
 
 ## 開発再開時の入口
 
-**3A の設計を記録した（実装前）。** [スライスの入出力契約](slice_contract_v01.md)に、スライス指示、思考を既存 `document-synthesis` で渡す形式、`decision_json` v1 の検証、判断記録と次の行動、受入条件 3A-01〜3A-16 を置いた。Gleaner `3d5986c` を変更せずに成立することをオフラインで確認済み。次は Luna が 3A-1（契約部品）、続いて 3A-2（思考の根の往復）を実装する。直前の 2B（`5e98c53`）は独立受入3件、統合後の CLI・workspace・gleaner テスト計15件成功。実モデルでの完走は未確認。
+**3A の設計を記録した（実装前）。** [スライスの入出力契約](slice_contract_v01.md)に、スライス指示、思考を既存 `document-synthesis` で渡す形式、`decision_json` v1 の検証、判断記録と次の行動、受入条件 3A-01〜3A-16 を置いた。Gleaner `3d5986c` を変更せずに成立することをオフラインで確認済み。次は Luna が 3A-1（契約部品）、続いて 3A-2（思考の根の往復）を実装する。直前の 2B（`5e98c53`）は独立受入3件、統合後の CLI・workspace・gleaner テスト計15件成功。実モデルでの完走は未確認で、[保留中](#2b-の実モデル完走確認保留)。
 
 最初に読むのは [開発手順](../AGENTS.md)、[要求仕様のタスク作成](requirements.md#タスクの作成)、[構成案](../ARCHITECTURE.md)と本書の段階1。段階2からは[接続パイロット](gleaner_pilot_v01.md)の固定資料・提出形式・再現手順を再利用する。
 
@@ -113,6 +113,17 @@
 | 2B-03 | 対象不明、成果物欠落、ID違い、必須項目欠落、提出外出典、ルート外参照は回収エラーになり、確認済みの結果を維持する。 |
 
 **受入**　通常のCLIから固定資料を提出し、途中保存後に同じ仕事を再開して結果を取得する。同じ提出を繰り返してもジョブは1件。模擬応答と実モデルの結果を個別に記録する。前回は手動のキュー登録と模擬応答による回収まで成功した。実環境では現在の Codex 版・接続・契約の状態を再確認する。復旧中も段階3・4の制御部分は模擬応答で開発できる。
+
+### 2B の実モデル完走確認（保留）
+
+2026-12-13 に着手したが、ChatGPT の利用枠が少ないため実行前に中止した（消費0件）。実モデルを使うのは実装作業に限るというユーザー方針により、再開は利用枠に余裕ができてから判断する。実行前の確認で次の不足が分かった。
+
+- Gleaner の固定版インストール（`~/.local/share/gleaner/venv`）がない。編集可能インストールは実プロバイダの `run` で `running_from_source` として拒否される。
+- Codex が `codex-cli 0.177.3` で、契約 `contract/status.json` が受け付けるのは `0.163.0` だけ（`binary_version_mismatch`）。
+- `codex.identity_fingerprint` が仮の値。2026-12-10 の `gleaner live identity` は `TransportClosed` で失敗した。
+- `execution_profile` と `codex.contract_status` が仮の値。隔離設定では時間帯の項目（`run_before_weekly_reset_hours`、`short_tail_minutes`、`kickstart`）を外す。kickstart は利用枠を消費する。
+
+**未決：完了させる経路。** `submit` は通常の `enqueue` で登録するため、完了させられるのは通常ワーカー `gleaner run --once` だけで、`live run` には渡せない。確認を `run --once` の監視付き1件で行うか、`submit` に `live run` の経路を設けるかを決める。
 
 ## 3. 思考と調査の木
 
