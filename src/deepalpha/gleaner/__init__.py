@@ -51,6 +51,25 @@ def _validate_source(root: Path, source: str) -> None:
         raise ValueError(f"Source is not readable: {source!r}") from exc
 
 
+def _validate_names(
+    required_fields: Sequence[str], slices: Sequence[str]
+) -> tuple[list[str], list[str]]:
+    if isinstance(required_fields, (str, bytes)) or isinstance(slices, (str, bytes)):
+        raise ValueError("required_fields and slices must be sequences of names.")
+    fields, names = list(required_fields), list(slices)
+    if not all(isinstance(name, str) for name in fields + names):
+        raise ValueError("required_fields and slices must hold strings.")
+    base = {"summary", "source_references"}
+    if (
+        not base <= set(fields) or not set(fields) <= base | {"decision_json"}
+        or len(set(fields)) != len(fields)
+    ):
+        raise ValueError("required_fields must hold summary and source_references, optionally decision_json, without repeats.")
+    if not names or len(set(names)) != len(names) or not set(names) <= {"one-source", "whole-section"}:
+        raise ValueError("slices must be a non-empty unique list of one-source and whole-section.")
+    return fields, names
+
+
 def build_document_submission(
     *,
     project_id: str,
@@ -60,8 +79,14 @@ def build_document_submission(
     question: str,
     source_root: Path,
     sources: Sequence[str],
+    required_fields: Sequence[str] = ("summary", "source_references"),
+    slices: Sequence[str] = ("one-source", "whole-section"),
 ) -> dict[str, object]:
-    """Convert a saved slice and its staged sources to document-synthesis v1 JSON."""
+    """Convert a saved slice and its staged sources to document-synthesis v1 JSON.
+
+    required_fields must hold summary and source_references, may add decision_json,
+    and must not repeat; slices is a non-empty unique list of one-source / whole-section.
+    """
     _validate_id(task_id, "Task ID")
     _validate_id(slice_id, "Slice ID")
     if type(cycle) is not int or cycle < 1:
@@ -75,6 +100,7 @@ def build_document_submission(
         raise ValueError("Question must be non-empty text of at most 2000 characters.")
     if isinstance(sources, (str, bytes)) or not 1 <= len(sources) <= 50:
         raise ValueError("Provide between 1 and 50 source paths.")
+    fields, slice_names = _validate_names(required_fields, slices)
     source_paths = list(sources)
     try:
         root = Path(source_root).resolve(strict=True)
@@ -95,10 +121,10 @@ def build_document_submission(
         "priority": 10,
         "dependencies": [],
         "deadline_at": None,
-        "slices": ["one-source", "whole-section"],
+        "slices": slice_names,
         "payload": {
             "goal": question,
             "sources": source_paths,
-            "required_fields": ["summary", "source_references"],
+            "required_fields": fields,
         },
     }

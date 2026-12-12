@@ -64,3 +64,32 @@ class SubmissionTests(TestCase):
         ]:
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 build_document_submission(**{**self.arguments, field: value})
+
+    def test_default_arguments_equal_explicit_defaults(self):
+        explicit = build_document_submission(
+            **self.arguments, required_fields=("summary", "source_references"),
+            slices=("one-source", "whole-section"))
+        self.assertEqual(explicit, build_document_submission(**self.arguments))
+
+    # 3A-05: required fields and slices.
+    def test_thought_fields_and_slices(self):
+        actual = build_document_submission(
+            **self.arguments, required_fields=["summary", "decision_json", "source_references"],
+            slices=["whole-section"])
+        self.assertEqual(actual["slices"], ["whole-section"])
+        self.assertEqual(
+            actual["payload"]["required_fields"], ["summary", "decision_json", "source_references"])
+        self.assertEqual(actual["payload"]["sources"], self.arguments["sources"])
+
+    def test_invalid_fields_and_slices(self):
+        for field, value in [
+            ("required_fields", ["summary"]), ("required_fields", ["source_references"]),
+            ("required_fields", ["summary", "source_references", "extra"]),
+            ("required_fields", ["summary", "source_references", "summary"]),
+            ("required_fields", ["summary", "source_references", "decision_json", "decision_json"]),
+            ("required_fields", "summary"), ("required_fields", []),
+            ("slices", []), ("slices", ["unknown"]), ("slices", ["whole-section", "whole-section"]),
+            ("slices", "whole-section"), ("slices", [1]),
+        ]:
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                build_document_submission(**{**self.arguments, field: value})
