@@ -4,12 +4,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..gleaner import GleanerError, submission_target
-from ..research import DecisionError, child_spec, resume_spec, root_thought_spec
+from ..research import DecisionError, child_spec, resume_spec
 from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_state, load_task, lock_tree,
     regenerate_index, save_state, task_directory, write_result,
 )
 from . import tree
+from .cycle import apply_cycle_decision, cycle_role, round_spec, thought_root_spec
 from .collect import collect_slice
 from .submit import prepare_submission, register_submission
 
@@ -24,8 +25,7 @@ def _open_tree(directory, task):
         return root, load_state(directory, 1)
 
     sid = root["slice_id"]
-    spec = root_thought_spec(task_id=task["task_id"], slice_id=sid, question=task["request"],
-                             attachments=task["attachments"])
+    spec = thought_root_spec(task, sid, cycle)
     if workspace.read_slice_file(sid, "spec.json") != spec:
         raise InvalidTaskRecord("Saved root spec differs from the task.")
     state = tree.new_tree(spec, cycle)
@@ -87,7 +87,10 @@ def _take_results(directory, state, collections):
     for sid, record in collections.items():
         if record.get("kind") == "thought" and record["status"] == "completed":
             plan = InitialSubmission(directory).read_slice_file(sid, "next.json")
-            updated = tree.apply_next(state, plan, record)
+            if "single_cycle" in state:
+                updated = apply_cycle_decision(directory, state, plan, record)
+            else:
+                updated = tree.apply_next(state, plan, record)
             if updated is state:
                 raise InvalidTaskRecord("Accepted plan does not match its collection.")
             state = updated
@@ -132,6 +135,8 @@ def _prepare(directory, task, root, state, node_id):
             spec = resume_spec(node, entry["inputs"], task_id=task["task_id"], cycle=1, slice_id=sid)
         else:
             spec = child_spec(node, task_id=task["task_id"], cycle=1)
+        if "single_cycle" in state and source_id is None:
+            spec = round_spec(spec, cycle_role(state, node), task)
         record, metrics = prepare_submission(workspace, task, spec, _target(root),
                                              root["submission"]["project_id"], source_slice_id=source_id)
         if source_id and metrics["input_sha256"] != previous["input_sha256"]:

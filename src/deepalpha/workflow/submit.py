@@ -7,8 +7,9 @@ from ..gleaner import (
     SubmissionError, build_document_submission, enqueue_document, file_digest,
     stage_source, submission_target, validate_source_path,
 )
-from ..research import render_brief, root_research_spec, root_thought_spec, thought_goal
+from ..research import render_brief, root_research_spec, thought_goal
 from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission
+from .cycle import reserve_purpose, thought_root_spec
 from .tree import input_sha256
 
 
@@ -29,7 +30,7 @@ def _slice_id(saved: dict[str, object] | None) -> str:
 
 def submit_task(
     data_dir: Path, task_id: str, *, config: Path, project_id: str, command: str = "gleaner",
-    kind: str = "research",
+    kind: str = "research", purpose: str | None = None,
 ) -> dict[str, object]:
     task = load_task(data_dir, task_id)
     attachments = task.get("attachments")
@@ -50,16 +51,19 @@ def submit_task(
             raise SubmissionError("Saved root slice kind has changed.")
         if saved is not None and any(saved.get(key) != value for key, value in target.items()):
             raise SubmissionError("Gleaner submission target has changed.")
-        slice_id = _slice_id(saved)
+        # A reservation can survive a crash before submission.json is written.
+        slice_id = task_id if purpose == "single_cycle" and saved is None else _slice_id(saved)
         for item in attachments:
             if not isinstance(item, dict) or not isinstance(item.get("name"), str):
                 raise InvalidTaskRecord("Invalid saved attachment.")
             validate_source_path(item.get("path"))
             workspace.attachment(item["path"])
-        build_spec = root_thought_spec if kind == "thought" else root_research_spec
-        spec = build_spec(
-            task_id=task_id, slice_id=slice_id, question=task["request"], attachments=attachments,
-        )
+        reserve_purpose(workspace, task, saved, kind, purpose)
+        if kind == "thought":
+            spec = thought_root_spec(task, slice_id, workspace.cycle_state())
+        else:
+            spec = root_research_spec(task_id=task_id, slice_id=slice_id, question=task["request"],
+                                      attachments=attachments)
         record, metrics = prepare_submission(workspace, task, spec, target, project_id)
         known_id = saved.get("gleaner_task_id") if saved else None
         record["gleaner_task_id"] = known_id

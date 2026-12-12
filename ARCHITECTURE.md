@@ -10,6 +10,7 @@ DeepAlpha/
 │   ├── __main__.py     Python パッケージの起動入口
 │   ├── cli/            ユーザー操作の入口
 │   ├── workflow/       タスク、サイクル、フェーズの進行
+│   │   ├── cycle.py     単発の一周の用途予約・役割・フェーズ・根拠の検査
 │   │   ├── advance.py   問いの木の進行と目次の再生成
 │   │   ├── submit.py    スライスの資料配置・提出と照合
 │   │   ├── collect.py   スライスの状態・成果回収
@@ -39,6 +40,7 @@ DeepAlpha/
 | cli | `main` が作成・照会の引数を受け、結果を表示する | workflow | タスク作成・状況確認の操作 |
 | workflow | `create_task` と `show_task` で依頼を登録・照会し、`submit_task`（`kind` は research か thought）と `collect_task`（保存済みの種類で回収）で初回の根の提出・回収を行う。思考の判断の検証と保存は `thought.py` | workspace、gleaner、research | フェーズ移行、親子の集約、次のサイクルの開始 |
 | workflow/advance.py | `advance_tree` はサイクルロック内で回収・判断適用・結果保存・スライス準備・登録を1巡する。`show_tree` は目次を再生成してパスと状態を返す。CLI は `advance TASK_ID` と `tree TASK_ID` | workflow の遷移・提出・回収、workspace、research、gleaner | 進行順、3A の根からの開始、登録中断からの復旧 |
+| workflow/cycle.py | `submit_task(..., kind="thought", purpose="single_cycle")` が根の提出ロック内で用途を予約する。`advance_tree` は役割別の指示と根の判断検査を適用する。`cycle_phase(state)` は現在のフェーズを導き、`evidence_reachable(directory, state, sources)` は渡されたタスク内参照のいずれかが添付に到達するかを返す | workflow/tree.py、workspace、research、gleaner | 単発のフェーズ遷移・用途別の検査 |
 | workflow/submit.py・collect.py | `prepare_submission` が指示・資料・入力サイズとハッシュを確定し、`register_submission` が保存した提出を照合する。`collect_slice` がスライスごとの回収を行い、思考の受理・拒否は thought.py が記録する | workspace、research、gleaner | 根と子の提出、試行間での入力の再利用、Gleaner 成果の取り込み |
 | tests/support | `Scenario` が固定成果物と CLI プロセスを用意する。fake_gleaner.py は登録キーと状態を保持し、run_cli.py は保存後の停止を再現する | 標準ライブラリ、テスト対象の CLI | 進行の結合テスト、停止点と再開 |
 | workflow/tree.py | `workflow.tree` の `new_tree` で根を初期化し、`apply_next`・`collect_node`・`abandon_blocked` で判断・回収結果を反映する。`executable`・`prepare_slice`・`mark_submitted` で回と試行を進め、`input_sha256` で入力を識別する | 標準ライブラリのみ | 親子と依存、再開入力の順序、再試行と終端の条件 |

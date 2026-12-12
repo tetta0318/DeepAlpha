@@ -8,12 +8,13 @@ from ..gleaner import GleanerError, SubmissionError
 from ..workspace import InvalidTaskId, InvalidTaskRecord, load_task, save_task
 
 from . import tree
+from .cycle import cycle_phase, evidence_reachable
 from .advance import advance_tree, show_tree
 from .collect import collect_task
 from .submit import submit_task
 
 __all__ = [
-    "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
+    "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
     "InvalidTaskRecord", "GleanerError", "SubmissionError", "collect_task", "create_task", "show_task", "submit_task",
 ]
 

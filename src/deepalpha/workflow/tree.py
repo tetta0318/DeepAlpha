@@ -129,7 +129,7 @@ def _current(state, collection):
     return None
 
 
-def apply_next(state, plan, collection):
+def apply_next(state, plan, collection, *, stall_reason=None):
     """Apply a 3A-validated plan only to its matching completed collection, once."""
     sid = plan["slice_id"]
     if sid in state["applied_decisions"] or collection["status"] != "completed":
@@ -144,7 +144,9 @@ def apply_next(state, plan, collection):
         return state
     state = deepcopy(state)
     node = state["nodes"][current["node_id"]]
-    if plan["action"] == "spawn":
+    if stall_reason:
+        reason = stall_reason
+    elif plan["action"] == "spawn":
         reason = _spawn(state, node, plan)
     elif plan["answer_to"] != node["parent_slice_id"]:
         reason = "tree_answer_to_invalid"

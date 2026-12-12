@@ -3,8 +3,9 @@
 from pathlib import Path
 
 from ..gleaner import document_result, document_status
-from ..research import root_thought_spec, validate_spec
+from ..research import validate_spec
 from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission
+from .cycle import thought_root_spec
 from .thought import collect_decision
 
 
@@ -80,8 +81,7 @@ def collect_slice(workspace, task, command):
         if (spec["task_id"], spec["slice_id"], spec["kind"], spec["outputs"]) != (
                 task_id, slice_id, kind, payload["required_fields"]):
             raise InvalidTaskRecord("Saved spec does not match the submission.")
-        if workspace.slice_id is None and spec != root_thought_spec(
-                task_id=task_id, slice_id=slice_id, question=task["request"], attachments=inputs):
+        if workspace.slice_id is None and spec != thought_root_spec(task, slice_id, workspace.cycle_state()):
             raise InvalidTaskRecord("Saved thought spec does not match the root submission.")
         inputs = spec["inputs"]
     mapping = _source_mapping(task_id, saved.get("source_slice_id", slice_id), inputs, payload.get("sources"))
