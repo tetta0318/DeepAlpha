@@ -10,6 +10,19 @@ DeepAlpha の一般調査スライスを、固定したローカル資料1件で
 
 資料は Gleaner の `document-synthesis` ワークスペースルートの直下に配置する。提出の `sources` はそのルートからの相対パスであり、ルート外への参照は許さない。入力資料は合成データで、実企業・実市場の調査根拠には使えない。
 
+## DeepAlpha から固定資料を登録する
+
+リポジトリ直下から、データ領域に資料付きの依頼を登録し、返されたタスクIDで照会する。
+
+```bash
+python -m deepalpha --data-dir /tmp/deepalpha-pilot create \
+  '固定資料だけを使い、夜間開館案の利点、負担、未確認事項を整理する。資料にない数値や事実を補わず、与件と推測を区別する。' \
+  --attach docs/fixtures/general-research-source.md
+python -m deepalpha --data-dir /tmp/deepalpha-pilot show TASK_ID
+```
+
+照会の `request` が提出の問い、`cycle` の `1` が初回サイクルを示す。`attachments[0].path` の `attachments/1/general-research-source.md` をタスクディレクトリからたどると、保存された資料を読める。期待する成果は[提出例の必須項目](fixtures/general-research-submission.json)にある要約（`summary`）と資料参照（`source_references`）。
+
 ## データの受け渡し
 
 1. DeepAlpha は提出を作成し、投入前に同じ冪等キーの既存タスクを照合する。
