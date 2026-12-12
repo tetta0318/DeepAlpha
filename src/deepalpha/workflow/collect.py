@@ -1,9 +1,11 @@
-"""Collect the initial research slice and preserve its last verified result."""
+"""Collect the initial root slice and preserve its last verified result."""
 
 from pathlib import Path
 
 from ..gleaner import document_result, document_status
+from ..research import root_thought_spec
 from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission
+from .thought import collect_decision
 
 
 def _source_mapping(
@@ -48,6 +50,11 @@ def collect_task(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
             "gleaner_task_id": gleaner_task_id,
             **status,
         }
+        kind = saved.get("kind", "research")
+        if kind not in ("research", "thought"):
+            raise InvalidTaskRecord("Unknown saved root slice kind.")
+        if kind == "thought":
+            result_summary["kind"] = kind
         if status["status"] != "completed":
             workspace.save_collection(result_summary)
             return result_summary
@@ -61,8 +68,18 @@ def collect_task(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
             or not {"summary", "source_references"} <= set(payload["required_fields"])
         ):
             raise InvalidTaskRecord("Invalid saved Gleaner payload.")
-        mapping = _source_mapping(task_id, slice_id, task.get("attachments"), payload.get("sources"))
+        inputs = task.get("attachments")
+        if kind == "thought":
+            spec = root_thought_spec(
+                task_id=task_id, slice_id=slice_id, question=task["request"], attachments=inputs,
+            )
+            if workspace.read_slice_file(slice_id, "spec.json") != spec or payload["required_fields"] != spec["outputs"]:
+                raise InvalidTaskRecord("Saved thought spec does not match the root submission.")
+            inputs = spec["inputs"]
+        mapping = _source_mapping(task_id, slice_id, inputs, payload.get("sources"))
         result, artifact = document_result(Path(config), config_digest, gleaner_task_id, payload)
+        if kind == "thought":
+            return collect_decision(workspace, spec, mapping, result, {**result_summary, "artifact": artifact})
         result_summary.update(
             artifact=artifact,
             sources=[
