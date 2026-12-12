@@ -4,11 +4,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from uuid import uuid4
 
+from ..gleaner import SubmissionError
 from ..workspace import InvalidTaskId, InvalidTaskRecord, load_task, save_task
+
+from .submit import submit_task
 
 __all__ = [
     "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
-    "InvalidTaskRecord", "create_task", "show_task",
+    "InvalidTaskRecord", "SubmissionError", "create_task", "show_task", "submit_task",
 ]
 
 EFFORTS = ("overview", "standard", "detailed")

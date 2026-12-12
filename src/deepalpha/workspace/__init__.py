@@ -1,10 +1,13 @@
 """Save and load task records on disk without depending on the workflow or CLI."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+import fcntl
 import json
 from pathlib import Path
 import shutil
 import stat
+from tempfile import NamedTemporaryFile
 from uuid import UUID
 
 
@@ -101,3 +104,66 @@ def load_task(data_dir: Path, task_id: str) -> dict[str, object]:
     if cycle_state.get("cycle") != 1 or not isinstance(cycle_state.get("slices"), list):
         raise InvalidTaskRecord("Invalid cycle state.")
     return {**record, "schedule": schedule, "cycle": 1}
+
+
+def _replace_json(path: Path, record: dict[str, object]) -> None:
+    pending = NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False)
+    temporary = Path(pending.name)
+    try:
+        with pending:
+            json.dump(record, pending, ensure_ascii=False)
+            pending.write("\n")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+class InitialSubmission:
+    """Store the durable registration and cycle state under one task lock."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self.cycle = directory / "cycles" / "1"
+
+    def attachment(self, relative: str) -> Path:
+        base = self.directory.resolve()
+        path = base / relative
+        if path.resolve() != path or not path.is_relative_to(base / "attachments"):
+            raise InvalidTaskRecord("Attachment reference is outside the task attachments.")
+        return path
+
+    def load(self) -> dict[str, object] | None:
+        try:
+            record = _read_json(self.cycle / "submission.json")
+        except FileNotFoundError:
+            return None
+        if not isinstance(record, dict):
+            raise InvalidTaskRecord("Invalid Gleaner submission record.")
+        return record
+
+    def save(self, record: dict[str, object]) -> None:
+        state_path = self.cycle / "state.json"
+        state = _read_json(state_path)
+        if not isinstance(state, dict) or not isinstance(state.get("slices"), list):
+            raise InvalidTaskRecord("Invalid cycle state.")
+        slices = [
+            entry for entry in state["slices"]
+            if not isinstance(entry, dict) or entry.get("slice_id") != record["slice_id"]
+        ]
+        slices.append({
+            "slice_id": record["slice_id"],
+            "kind": "research",
+            "idempotency_key": record["idempotency_key"],
+            "gleaner_task_id": record["gleaner_task_id"],
+        })
+        _replace_json(self.cycle / "submission.json", record)
+        _replace_json(state_path, {**state, "slices": slices})
+
+
+@contextmanager
+def lock_initial_submission(data_dir: Path, task_id: str) -> Iterator[InitialSubmission]:
+    directory = _task_directory(data_dir, task_id)
+    submission = InitialSubmission(directory)
+    with (submission.cycle / ".submit.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield submission

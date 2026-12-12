@@ -7,7 +7,7 @@ import sys
 
 from ..workflow import (
     EFFORTS, FORMATS, PRIORITIES, InvalidRequest, InvalidTaskId,
-    InvalidTaskRecord, create_task, show_task,
+    SubmissionError, create_task, show_task, submit_task,
 )
 
 
@@ -24,6 +24,11 @@ def main(argv: list[str] | None = None) -> int:
     create.add_argument("--repeat", default="once")
     create.add_argument("--attach", action="append", type=Path, default=[])
     commands.add_parser("show").add_argument("task_id")
+    submit = commands.add_parser("submit")
+    submit.add_argument("task_id")
+    submit.add_argument("--gleaner-config", required=True, type=Path)
+    submit.add_argument("--project-id", required=True)
+    submit.add_argument("--gleaner-command", default="gleaner")
     args = parser.parse_args(argv)
 
     try:
@@ -34,11 +39,17 @@ def main(argv: list[str] | None = None) -> int:
                 attachments=args.attach,
             )
             print(task_id)
-        else:
+        elif args.command == "show":
             print(json.dumps(show_task(args.data_dir, args.task_id)))
+        else:
+            response = submit_task(
+                args.data_dir, args.task_id, config=args.gleaner_config,
+                project_id=args.project_id, command=args.gleaner_command,
+            )
+            print(json.dumps(response))
     except (InvalidRequest, InvalidTaskId) as exc:
         parser.error(str(exc))
-    except (OSError, UnicodeError, InvalidTaskRecord) as exc:
+    except (OSError, ValueError, SubmissionError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     return 0

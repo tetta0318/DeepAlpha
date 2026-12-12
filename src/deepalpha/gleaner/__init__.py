@@ -4,6 +4,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
 
+from .enqueue import SubmissionError, enqueue_document, file_digest, stage_source, submission_target
+
+
+__all__ = [
+    "SubmissionError", "build_document_submission", "enqueue_document", "file_digest",
+    "stage_source", "submission_target", "validate_source_path",
+]
+
 
 def _validate_id(value: str, field: str) -> None:
     error = f"{field} must be a canonical UUID v4."
@@ -17,7 +25,7 @@ def _validate_id(value: str, field: str) -> None:
         raise ValueError(error)
 
 
-def _validate_source(root: Path, source: str) -> None:
+def validate_source_path(source: str) -> None:
     if (
         not isinstance(source, str)
         or len(source) > 512
@@ -26,6 +34,10 @@ def _validate_source(root: Path, source: str) -> None:
         or any(part in ("", ".", "..") for part in source.split("/"))
     ):
         raise ValueError(f"Source must be a relative POSIX path: {source!r}")
+
+
+def _validate_source(root: Path, source: str) -> None:
+    validate_source_path(source)
     try:
         path = (root / source).resolve(strict=True)
         if not path.is_relative_to(root) or not path.is_file():
