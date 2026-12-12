@@ -11,7 +11,8 @@ DeepAlpha/
 │   ├── cli/            ユーザー操作の入口
 │   ├── workflow/       タスク、サイクル、フェーズの進行
 │   │   ├── submit.py    初回調査の提出と照合
-│   │   └── collect.py   初回調査の状態・成果回収
+│   │   ├── collect.py   初回調査の状態・成果回収
+│   │   └── tree.py      問いの木の記録と状態遷移
 │   ├── research/       調査・思考スライスの指示・判断の契約（標準ライブラリのみ）
 │   │   ├── spec.py      スライス指示の生成・検証
 │   │   ├── brief.py     思考の資料 brief.md と goal の生成
@@ -34,7 +35,8 @@ DeepAlpha/
 | `__main__.py` | `python -m deepalpha` から CLI を起動する | cli | パッケージの起動 |
 | cli | `main` が作成・照会の引数を受け、結果を表示する | workflow | タスク作成・状況確認の操作 |
 | workflow | `create_task` と `show_task` で依頼を登録・照会し、`submit_task` と `collect_task` で初回調査の提出・回収を行う | workspace、gleaner（research は後続） | フェーズ移行、親子の集約、次のサイクルの開始 |
-| research | `root_research_spec`・`root_thought_spec`・`validate_spec` でスライス指示を作り検証し、`render_brief`・`thought_goal` で思考の資料と goal を作る。`parse_decision` で判断を検証し、`plan_next`・`render_decision_record` で次の行動と判断記録を作る。Gleaner の配置規則も保存も知らず、パスは呼び出し側から受け取る（[契約](docs/slice_contract_v01.md)） | 標準ライブラリのみ（workflow からは 3A-2 で使う） | スライスの入出力、判断の形式と検証、判断記録の文面 |
+| workflow/tree.py | `workflow.tree` の `new_tree` で根を初期化し、`apply_next`・`collect_node`・`abandon_blocked` で判断・回収結果を反映する。`executable`・`prepare_slice`・`mark_submitted` で回と試行を進め、`input_sha256` で入力を識別する | 標準ライブラリのみ | 親子と依存、再開入力の順序、再試行と終端の条件 |
+| research | `root_research_spec`・`root_thought_spec`・`child_spec`・`resume_spec`・`validate_spec` でスライス指示を作り検証し、`render_brief`・`thought_goal` で思考の資料と goal を作る。`parse_decision` で判断を検証し、`plan_next`・`render_decision_record` で次の行動と判断記録を作る。Gleaner の配置規則も保存も知らず、パスは呼び出し側から受け取る（[契約](docs/slice_contract_v01.md)） | 標準ライブラリのみ（workflow からは 3A-2 で使う） | スライスの入出力、判断の形式と検証、判断記録の文面 |
 | workspace | `save_task` と `load_task` で依頼・状態を保存・再読込し、添付の取り込みとタスクの公開を管理する。`lock_initial_submission` で初回提出と回収結果の記録を排他更新する | タスクのデータ領域 | ファイル配置、証拠への参照、引き継ぎの更新 |
 | gleaner | `build_document_submission` で資料参照を検証し、1スライスを document-synthesis v1 の提出データに変換する（必須項目 `required_fields` と `slices` を指定でき、既定は調査用）。`enqueue_document` で Gleaner CLI に登録する。`document_status` と `document_result` で状態と成果を確認する | Gleaner の提出契約と公開CLI | 提出形式、冪等キー、資料配置、応答・成果物の確認 |
 

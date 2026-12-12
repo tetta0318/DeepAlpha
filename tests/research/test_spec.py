@@ -3,7 +3,7 @@
 from copy import deepcopy
 from unittest import TestCase
 
-from deepalpha.research import SliceSpecError, validate_spec
+from deepalpha.research import SliceSpecError, child_spec, resume_spec, validate_spec
 
 from support import ATTACHMENTS, SLICE_ID, TASK_ID, research_spec, thought_spec
 
@@ -38,6 +38,42 @@ class RootSpecTests(TestCase):
         self.assertEqual(spec["completion"], ["出典付きで問いに答える。資料にない事実を補わない。"])
         with self.assertRaises(SliceSpecError):
             research_spec([])
+
+
+class BranchSpecTests(TestCase):
+    def test_child_spec_preserves_the_accepted_instruction(self):
+        sid = "33333333-3333-4333-8333-333333333333"
+        material = f"cycles/1/slices/{SLICE_ID}/decision.md"
+        child = {"slice_id": sid, "parent_slice_id": SLICE_ID, "question": "Q?",
+                 "expected_output": "Summary", "completion_criteria": "Cite the source",
+                 "inputs": [material, SOURCE]}
+        for kind in ("research", "thought"):
+            spec = child_spec({**child, "kind": kind}, task_id=TASK_ID, cycle=1)
+            self.assertEqual(spec["slice_id"], sid)
+            self.assertEqual(spec["parent_slice_id"], SLICE_ID)
+            self.assertEqual(spec["question"], "Q?")
+            self.assertEqual(spec["completion"], ["Summary", "Cite the source"])
+            self.assertEqual(spec["child_inputs"], child["inputs"])
+            roles = [i["role"] for i in spec["inputs"]]
+            self.assertEqual(roles, (["brief"] if kind == "thought" else []) + ["material", "attachment"])
+        empty = {**child, "inputs": []}
+        self.assertEqual(child_spec({**empty, "kind": "thought"}, task_id=TASK_ID, cycle=1)
+                         ["allowed_child_kinds"], ["thought"])
+        with self.assertRaises(SliceSpecError):
+            child_spec({**empty, "kind": "research"}, task_id=TASK_ID, cycle=1)
+
+    def test_resume_spec_preserves_parent_and_roles(self):
+        node = {"parent_slice_id": SLICE_ID, "question": "Q?", "kind": "thought", "completion": ["Cite evidence"]}
+        sid = "33333333-3333-4333-8333-333333333333"
+        inputs = [{"path": f"cycles/1/slices/{sid}/brief.md", "role": "brief", "label": "Brief"},
+                  {"path": f"cycles/1/slices/{TASK_ID}/result.md", "role": "child_result", "label": "Evidence"}]
+        spec = resume_spec(node, inputs, task_id=TASK_ID, cycle=1, slice_id=sid)
+        self.assertEqual(spec["inputs"], inputs)
+        self.assertEqual(spec["parent_slice_id"], SLICE_ID)
+        self.assertEqual(spec["child_inputs"], [inputs[1]["path"]])
+        self.assertEqual(spec["completion"], node["completion"])
+        with self.assertRaises(SliceSpecError):
+            resume_spec(node, inputs[1:], task_id=TASK_ID, cycle=1, slice_id=sid)
 
 
 class ValidationTests(TestCase):

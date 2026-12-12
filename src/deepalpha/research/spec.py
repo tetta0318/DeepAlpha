@@ -1,7 +1,4 @@
-"""Build and validate slice specs (spec.json). Entries: root_*_spec, validate_spec, SliceSpecError.
-
-Standard library only; knows nothing of Gleaner placement or storage.
-"""
+"""Build and validate root, child and resumed slice specs using only the standard library."""
 
 from collections.abc import Mapping, Sequence
 from uuid import UUID
@@ -63,13 +60,8 @@ def root_research_spec(
 ) -> dict[str, object]:
     """Return the validated spec of the research root (the 2A path)."""
     inputs = _attachment_inputs(attachments)
-    spec = {
-        "spec_version": 1, "task_id": task_id, "cycle": cycle, "slice_id": slice_id,
-        "kind": "research", "parent_slice_id": None, "question": question, "inputs": inputs,
-        "outputs": list(RESEARCH_OUTPUTS), "allowed_actions": [], "allowed_child_kinds": [],
-        "child_inputs": [item["path"] for item in inputs], "completion": list(RESEARCH_COMPLETION),
-    }
-    return validate_spec(spec)
+    return _slice_spec(
+        task_id, cycle, slice_id, "research", None, question, inputs, RESEARCH_COMPLETION)
 
 
 def root_thought_spec(
@@ -79,15 +71,43 @@ def root_thought_spec(
     """Return the validated spec of the thought root: brief first, then every attachment."""
     inputs = _attachment_inputs(attachments)
     brief = {"path": brief_path(cycle, slice_id), "role": "brief", "label": BRIEF_LABEL}
-    spec = {
+    return _slice_spec(
+        task_id, cycle, slice_id, "thought", None, question, [brief, *inputs], THOUGHT_COMPLETION)
+
+
+def _slice_spec(task_id, cycle, slice_id, kind, parent, question, inputs, completion):
+    paths = [item["path"] for item in inputs if item["role"] != "brief"]
+    thought = kind == "thought"
+    return validate_spec({
         "spec_version": 1, "task_id": task_id, "cycle": cycle, "slice_id": slice_id,
-        "kind": "thought", "parent_slice_id": None, "question": question,
-        "inputs": [brief, *inputs], "outputs": list(THOUGHT_OUTPUTS),
-        "allowed_actions": list(ACTIONS),
-        "allowed_child_kinds": list(CHILD_KINDS if inputs else CHILD_KINDS[1:]),
-        "child_inputs": [item["path"] for item in inputs], "completion": list(THOUGHT_COMPLETION),
-    }
-    return validate_spec(spec)
+        "kind": kind, "parent_slice_id": parent, "question": question, "inputs": inputs,
+        "outputs": list(THOUGHT_OUTPUTS if thought else RESEARCH_OUTPUTS),
+        "allowed_actions": list(ACTIONS) if thought else [],
+        "allowed_child_kinds": list(CHILD_KINDS if paths else ("thought",)) if thought else [],
+        "child_inputs": paths, "completion": list(completion),
+    })
+
+
+def child_spec(next_child, *, task_id: str, cycle: int) -> dict:
+    """Build the first spec from an accepted next.json child."""
+    inputs = []
+    if next_child["kind"] == "thought":
+        inputs.append({"path": brief_path(cycle, next_child["slice_id"]),
+                       "role": "brief", "label": BRIEF_LABEL})
+    for path in next_child["inputs"]:
+        role = "attachment" if path.startswith("attachments/") else "material"
+        inputs.append({"path": path, "role": role, "label": path.rsplit("/", 1)[-1]})
+    return _slice_spec(task_id, cycle, next_child["slice_id"], next_child["kind"],
+                       next_child["parent_slice_id"], next_child["question"], inputs,
+                       [next_child["expected_output"], next_child["completion_criteria"]])
+
+
+def resume_spec(node, inputs, *, task_id: str, cycle: int, slice_id: str) -> dict:
+    """Build a thought spec with the ordered inputs selected for this round."""
+    if node["kind"] != "thought":
+        raise SliceSpecError("Only a thought node can resume.")
+    return _slice_spec(task_id, cycle, slice_id, "thought", node["parent_slice_id"],
+                       node["question"], [dict(item) for item in inputs], node["completion"])
 
 
 def _validate_path(path: object, cycle: int) -> None:

@@ -7,11 +7,12 @@ from uuid import uuid4
 from ..gleaner import GleanerError, SubmissionError
 from ..workspace import InvalidTaskId, InvalidTaskRecord, load_task, save_task
 
+from . import tree
 from .collect import collect_task
 from .submit import submit_task
 
 __all__ = [
-    "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
+    "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
     "InvalidTaskRecord", "GleanerError", "SubmissionError", "collect_task", "create_task", "show_task", "submit_task",
 ]
 
