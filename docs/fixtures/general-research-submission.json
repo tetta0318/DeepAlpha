@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "project_id": "deepalpha-general-research-pilot",
+  "idempotency_key": "general-research-library-hours-v1",
+  "workload": {"kind": "document-synthesis", "version": 1},
+  "priority": 10,
+  "dependencies": [],
+  "deadline_at": null,
+  "slices": ["one-source", "whole-section"],
+  "payload": {
+    "goal": "固定資料だけを使い、夜間開館案の利点、負担、未確認事項を整理する。資料にない数値や事実を補わず、与件と推測を区別する。",
+    "sources": ["general-research-source.md"],
+    "required_fields": ["summary", "source_references"]
+  }
+}
