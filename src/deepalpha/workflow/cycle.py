@@ -17,8 +17,8 @@ def reserve_purpose(workspace, task, saved, kind, purpose):
         return
     if purpose != "single_cycle" or kind != "thought":
         raise SubmissionError("A single cycle requires a thought root.")
-    if task["schedule"]["mode"] != "once" or not 1 <= len(task["attachments"]) <= 47:
-        raise SubmissionError("A single cycle requires a one-time task with 1 to 47 attachments.")
+    if task["schedule"]["mode"] != "once" or not 1 <= len(task["attachments"]) <= 38:
+        raise SubmissionError("A single cycle requires a one-time task with 1 to 38 attachments.")
     if "single_cycle" in state:
         return
     if saved is not None or state["slices"] or "tree" in state:
