@@ -123,12 +123,12 @@ python -m deepalpha --data-dir DIR run TASK_ID [--gleaner-config CONFIG] [--proj
     [--gleaner-command PATH] [--max-steps N] [--poll-seconds S]
 ```
 
-初回は `--gleaner-config` と `--project-id` が必須で、添付が1〜47件（根の回2の入力 brief・添付・判断・前調査の結果が50件に収まる数）、繰り返しが単発、根が未登録であることを確かめてから根を自動登録する。再開では両者を省略でき、指定するなら保存値と一致させる。一致しない値、`submit` で登録した根（`single_cycle` がない）、調査の根にはエラーを返し、何も登録・変更しない。
+初回は `--gleaner-config` と `--project-id` が必須で、添付が1〜38件（根の回3以降の入力 brief・添付・直前の判断・直接の子の結果（1判断最大10件）が50件に収まる数。2026-12-14 に47件から修正：47件では回3が必ず `input_limit` になる）、繰り返しが単発、根が未登録であることを確かめてから根を自動登録する。再開では両者を省略でき、指定するなら保存値と一致させる。一致しない値、`submit` で登録した根（`single_cycle` がない）、調査の根にはエラーを返し、何も登録・変更しない。
 
 workflow の `run_cycle(data_dir, task_id, *, config, project_id, command, max_steps=120, poll_seconds=5.0, sleep=time.sleep)` が次を行う。
 
 1. 根を登録・照合したらロックを外し、`advance_tree` を呼ぶ（ロックは `advance_tree` が自分で取る）。戻ったら公開入口で状態を読む。木が `answered`・`stopped` なら報告を確定し、`failed`・`stalled` なら異常終了する。
-2. 呼出しの前後で、ノードの状態・回・試行・現在のスライスID、適用済みの判断、スライスの区分のいずれかが変われば進展とし、すぐに次の `advance_tree` を呼ぶ。進展がなければ `sleep(S)` してから呼ぶ。待機中はロックを持たない。run は Gleaner のワーカーを起動せず、利用枠待ちや実行ゲートを変えない。キューの消化は既存の正規ワーカーが担う。
+2. 呼出しの前後で、ノードの状態・回・試行・現在のスライスID、適用済みの判断、スライスの区分（`state.json` に記録したスライスの状態。`collection.json` の waiting・partial の変化は含めない）のいずれかが変われば進展とし、すぐに次の `advance_tree` を呼ぶ。進展がなければ `sleep(S)` してから呼ぶ。待機中はロックを持たない。run は Gleaner のワーカーを起動せず、利用枠待ちや実行ゲートを変えない。キューの消化は既存の正規ワーカーが担う。
 3. N は1回の run で呼ぶ `advance_tree` の上限で、進展のない呼出しも1回と数える。N 回目の呼出しで終端になれば続けて確定する。未完なら sleep せずに終了2で返し、同じ run で続きから進められる。業務上の調査回数には上限を設けない。
 
 | 結果 | 終了値 | 出力 |
