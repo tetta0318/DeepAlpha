@@ -1,0 +1,124 @@
+"""Verify slice spec generation and validation (3A-02, 3A-03)."""
+
+from copy import deepcopy
+from unittest import TestCase
+
+from deepalpha.research import SliceSpecError, validate_spec
+
+from support import ATTACHMENTS, SLICE_ID, TASK_ID, research_spec, thought_spec
+
+BRIEF = f"cycles/1/slices/{SLICE_ID}/brief.md"
+SOURCE = ATTACHMENTS[0]["path"]
+
+
+class RootSpecTests(TestCase):
+    def test_thought_root_with_attachments(self):  # 3A-02
+        spec = thought_spec()
+        self.assertEqual([i["role"] for i in spec["inputs"]], ["brief", "attachment"])
+        self.assertEqual([i["path"] for i in spec["inputs"]], [BRIEF, SOURCE])
+        self.assertEqual(spec["outputs"], ["summary", "decision_json", "source_references"])
+        self.assertEqual(spec["allowed_actions"], ["spawn", "answer", "stop"])
+        self.assertEqual(spec["allowed_child_kinds"], ["research", "thought"])
+        self.assertEqual(spec["child_inputs"], [SOURCE])
+        self.assertIsNone(spec["parent_slice_id"])
+        self.assertEqual(len(spec["completion"]), 3)
+
+    def test_thought_root_without_attachments(self):  # 3A-02
+        spec = thought_spec([])
+        self.assertEqual([i["path"] for i in spec["inputs"]], [BRIEF])
+        self.assertEqual(spec["allowed_child_kinds"], ["thought"])
+        self.assertEqual(spec["child_inputs"], [])
+
+    def test_research_root(self):
+        spec = research_spec()
+        self.assertEqual(spec["inputs"], [
+            {"path": SOURCE, "role": "attachment", "label": "添付「general-research-source.md」"}])
+        self.assertEqual(spec["outputs"], ["summary", "source_references"])
+        self.assertEqual((spec["allowed_actions"], spec["allowed_child_kinds"]), ([], []))
+        self.assertEqual(spec["completion"], ["出典付きで問いに答える。資料にない事実を補わない。"])
+        with self.assertRaises(SliceSpecError):
+            research_spec([])
+
+
+class ValidationTests(TestCase):
+    def reject(self, mutate, base=thought_spec):
+        spec = deepcopy(base())
+        mutate(spec)
+        with self.assertRaises(SliceSpecError):
+            validate_spec(spec)
+
+    def test_valid_specs_pass(self):
+        for spec in (thought_spec(), thought_spec([]), research_spec()):
+            self.assertIs(validate_spec(spec), spec)
+
+    def test_keys_and_identifiers(self):  # 3A-03
+        self.reject(lambda s: s.pop("completion"))
+        self.reject(lambda s: s.update(extra=1))
+        self.reject(lambda s: s.update(spec_version=True))
+        self.reject(lambda s: s.update(spec_version=2))
+        for field, value in (
+            ("task_id", TASK_ID.replace("4111", "1111")), ("slice_id", "x"), ("cycle", 0), ("cycle", True),
+            ("cycle", 1.0), ("parent_slice_id", "x"), ("kind", "report"),
+        ):
+            with self.subTest(field=field):
+                self.reject(lambda s: s.update({field: value}))
+
+    def test_question(self):  # 3A-03
+        self.reject(lambda s: s.update(question="  "))
+        self.reject(lambda s: s.update(question="あ" * 2001), research_spec)
+        validate_spec({**thought_spec(), "question": "あ" * 2001})
+
+    def test_input_counts_and_brief_position(self):  # 3A-03
+        def add(count):
+            def run(spec):
+                spec["inputs"] += [
+                    {"path": f"attachments/1/f{n}", "role": "attachment", "label": "x"}
+                    for n in range(count)]
+                spec["child_inputs"] = [i["path"] for i in spec["inputs"][1:]]
+            return run
+        validate_spec((lambda s: (add(48)(s), s)[1])(deepcopy(thought_spec([]))))
+        self.reject(add(50), thought_spec)
+        self.reject(lambda s: s.update(inputs=[]), research_spec)
+        self.reject(lambda s: s.update(inputs=[s["inputs"][1], s["inputs"][0]]))
+        self.reject(lambda s: s["inputs"][1].update(role="brief"))
+        self.reject(lambda s: s["inputs"][0].update(role="attachment"))
+        self.reject(lambda s: s["inputs"][0].update(role="other"))
+        self.reject(lambda s: s["inputs"][0].update(role="brief", path=SOURCE),
+                    research_spec)
+
+    def test_paths(self):  # 3A-03
+        for path in (
+            SOURCE, "/attachments/1/x", "attachments/../x", "attachments/./x", "attachments//x",
+            "attachments\\1\\x", "attachments/1/x\x00", "notes/x", "cycles/2/slices/a/x", "",
+        ):
+            if path == SOURCE:
+                continue
+            with self.subTest(path=path):
+                self.reject(lambda s: (s["inputs"][1].update(path=path),
+                                       s.update(child_inputs=[path])))
+        self.reject(lambda s: (s["inputs"].append(dict(s["inputs"][1])),
+                               s["child_inputs"].append(SOURCE)))
+
+    def test_outputs_actions_and_child_kinds(self):  # 3A-03
+        self.reject(lambda s: s.update(outputs=["summary", "source_references"]))
+        self.reject(lambda s: s.update(outputs=["summary", "decision_json", "source_references"]), research_spec)
+        self.reject(lambda s: s.update(allowed_actions=["spawn"]), research_spec)
+        self.reject(lambda s: s.update(allowed_child_kinds=["thought"]), research_spec)
+        for actions in ([], ["answer", "spawn"], ["spawn", "spawn"], ["fly"]):
+            with self.subTest(actions=actions):
+                self.reject(lambda s: s.update(allowed_actions=actions))
+        self.reject(lambda s: s.update(allowed_child_kinds=["thought", "research"]))
+        self.reject(lambda s: s.update(allowed_child_kinds=["x"]))
+        validate_spec({**thought_spec(), "allowed_actions": ["stop"]})
+
+    def test_child_inputs(self):  # 3A-03
+        self.reject(lambda s: s.update(child_inputs=[]))
+        self.reject(lambda s: s.update(child_inputs=[BRIEF, SOURCE]))
+        self.reject(lambda s: s.update(allowed_child_kinds=["research", "thought"]), lambda: thought_spec([]))
+
+    def test_completion(self):  # 3A-03
+        self.reject(lambda s: s.update(completion=[]))
+        self.reject(lambda s: s.update(completion=["あ"] * 11))
+        self.reject(lambda s: s.update(completion=["あ" * 501]))
+        self.reject(lambda s: s.update(completion=[" "]))
+        validate_spec({**thought_spec(), "completion": ["あ" * 500] * 10})
