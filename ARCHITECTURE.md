@@ -11,6 +11,7 @@ DeepAlpha/
 │   ├── cli/            ユーザー操作の入口
 │   ├── workflow/       タスク、サイクル、フェーズの進行
 │   │   ├── cycle.py     単発の一周の用途予約・役割・フェーズ・根拠の検査
+│   │   ├── run.py       単発の一周の登録から確定までの有界ループと待機
 │   │   ├── report.py    確定した根の判断と根拠の統合、単発の一周の終了
 │   │   ├── advance.py   問いの木の進行と目次の再生成
 │   │   ├── submit.py    スライスの資料配置・提出と照合
@@ -44,11 +45,12 @@ DeepAlpha/
 | workflow | `create_task` と `show_task` で依頼を登録・照会し、`submit_task`（`kind` は research か thought）と `collect_task`（保存済みの種類で回収）で初回の根の提出・回収を行う。思考の判断の検証と保存は `thought.py` | workspace、gleaner、research | フェーズ移行、親子の集約、次のサイクルの開始 |
 | workflow/advance.py | `advance_tree` はサイクルロック内で回収・判断適用・結果保存・スライス準備・登録を1巡する。`show_tree` は目次を再生成してパスと状態を返す。CLI は `advance TASK_ID` と `tree TASK_ID` | workflow の遷移・提出・回収、workspace、research、gleaner | 進行順、3A の根からの開始、登録中断からの復旧 |
 | workflow/cycle.py | `submit_task(..., kind="thought", purpose="single_cycle")` が根の提出ロック内で用途を予約する。`advance_tree` は役割別の指示と根の判断検査を適用する。`cycle_phase(state)` は現在のフェーズを導き、`evidence_reachable(directory, state, sources)` は渡されたタスク内参照のいずれかが添付に到達するかを返す | workflow/tree.py、workspace、research、gleaner | 単発のフェーズ遷移・用途別の検査 |
+| workflow/run.py | `run_cycle(data_dir, task_id, *, config, project_id, command, max_steps=120, poll_seconds=5.0, sleep=time.sleep)` が根を登録・照合し、`advance_tree` を最大 N 回呼ぶ。進展（ノードの状態・回・試行・スライスID、適用済み判断、スライスの状態）がなければ注入した `sleep` で待ち、待機中はロックを持たない。終端なら `close_cycle` で確定し `closed`、上限なら `step_limit` を返す。木の failed・stalled は `RunError`。CLI は `run TASK_ID` で、終了値は 0 確定・2 上限・1 エラー | workflow/advance.py・report.py・submit.py・cycle.py、workspace | 待機と上限の規則、再開時の設定の照合 |
 | workflow/report.py | `close_cycle(data_dir, task_id)` がサイクルロック内で確定した根の判断を照合し、根拠ごとに到達した添付を集める。報告の保存後に状態を閉じ、目次を再生成し、`{path, sha256, kind}` を返す | workflow/cycle.py、research、workspace | 終端の検査、確定と再開 |
 | research/report.py | `render_report(task, decision, evidence, decision_path)` が根の回答・解決済みの参照から決定的な Markdown を作る | 標準ライブラリのみ | 報告の見出し・相対リンク・限定報告 |
 | workspace/report.py | `write_report(directory, text, *, verify_only=False)` が報告を一度だけ公開して SHA-256 を返す。内容の相違は `ResultConflict`。木の結果と原子的な公開処理を共有する | 標準ライブラリのみ | 報告の保存と照合 |
 | workflow/submit.py・collect.py | `prepare_submission` が指示・資料・入力サイズとハッシュを確定し、`register_submission` が保存した提出を照合する。`collect_slice` がスライスごとの回収を行い、思考の受理・拒否は thought.py が記録する | workspace、research、gleaner | 根と子の提出、試行間での入力の再利用、Gleaner 成果の取り込み |
-| tests/support | `Scenario` が固定成果物と CLI プロセスを用意する。fake_gleaner.py は登録キーと状態を保持し、run_cli.py は保存後の停止を再現する | 標準ライブラリ、テスト対象の CLI | 進行の結合テスト、停止点と再開 |
+| tests/support | `Scenario` が固定成果物と CLI プロセスを用意する。`auto.Responder` は注入する sleep として、登録済みスライスを待機→部分→完了と進める状態付きの偽。fake_gleaner.py は登録キーと状態を保持し、run_cli.py は保存後の停止を再現する | 標準ライブラリ、テスト対象の CLI | 進行の結合テスト、停止点と再開 |
 | workflow/tree.py | `workflow.tree` の `new_tree` で根を初期化し、`apply_next`・`collect_node`・`abandon_blocked` で判断・回収結果を反映する。`executable`・`prepare_slice`・`mark_submitted` で回と試行を進め、`input_sha256` で入力を識別する | 標準ライブラリのみ | 親子と依存、再開入力の順序、再試行と終端の条件 |
 | research | `root_research_spec`・`root_thought_spec`・`child_spec`・`resume_spec`・`validate_spec` でスライス指示を作り検証し、`render_brief`・`thought_goal` で思考の資料と goal を作る。`parse_decision` で判断を検証し、`plan_next`・`render_decision_record` で次の行動と判断記録を作る。Gleaner の配置規則も保存も知らず、パスは呼び出し側から受け取る（[契約](docs/slice_contract_v01.md)） | 標準ライブラリのみ | スライスの入出力、判断の形式と検証、判断記録の文面 |
 | research/cycle.py | `cycle_spec(base, *, role, effort, output_format)` で生成済みの指示に役割を適用する。根は順に `root_preliminary`・`root_planning`・`root_summary`、前調査の思考は `preliminary_start`・`preliminary_resume`、枝は `branch`、調査は `research_leaf`。役割は workflow が選ぶ | research/spec.py | 回ごとの行動、子の種類、完了条件（[単発の一周](docs/single_cycle_v01.md#回ごとの指示)） |

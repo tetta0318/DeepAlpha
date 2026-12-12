@@ -40,7 +40,7 @@ class Scenario:
             [sys.executable, str(HERE / "run_cli.py"), "--data-dir", str(self.root / "data"), *args],
             env={**os.environ, "PYTHONPATH": str(HERE.parents[1] / "src"),
                  "LOCK_TASK": getattr(self, "task", ""), "STOP_AFTER": stop, "TEST_IDS": json.dumps(ids)},
-            capture_output=True, text=True, check=check,
+            capture_output=True, text=True, check=check, stdin=subprocess.DEVNULL,
         )
 
     def submit(self, kind="thought"):
@@ -66,7 +66,7 @@ class Scenario:
         put(self.root / "status" / sid, {"state": state, "checkpoint_revision": revision,
                                          "reason": "fixture reason"})
 
-    def complete(self, sid, action=None, children=(), summary="Verified.", source=-1):
+    def complete(self, sid, action=None, children=(), summary="Verified.", source=-1, answer="Final answer"):
         record = self.submission(sid)
         payload = record["submission"]["payload"]
         refs = payload["sources"]
@@ -80,7 +80,7 @@ class Scenario:
                  "completion_criteria": "Cite evidence", "inputs": [refs[index]] if index is not None else []}
                 for i, (kind, question, index) in enumerate(children)]
         elif action == "answer":
-            decision["answer"] = "Final answer"
+            decision["answer"] = answer
         elif action == "stop":
             decision["stop_reason"] = "Missing evidence"
         external = record["gleaner_task_id"]

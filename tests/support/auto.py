@@ -1,0 +1,57 @@
+"""Stateful fake Gleaner driver: each call moves every registered slice one step.
+
+A slice goes queued (waiting), then active with a checkpoint (partial), then succeeded
+with an artifact chosen by a script from the attached material. Usable as an injected sleep.
+"""
+
+import fcntl
+import json
+
+
+class Responder:
+    def __init__(self, case, respond, material="", frozen=False):
+        self.case, self.respond, self.material, self.frozen = case, respond, material, frozen
+        self.stage, self.sleeps = {}, []
+
+    def __call__(self, seconds=0):
+        self.sleeps.append(seconds)
+        with (self.case.cycle / ".submit.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if a run holds the lock
+        if self.frozen:
+            return
+        state = self.case.state
+        for entry in state["slices"]:
+            sid = entry["slice_id"]
+            if entry["status"] != "submitted":
+                continue
+            stage = self.stage[sid] = self.stage.get(sid, 0) + 1
+            if stage == 1:
+                self.case.status(sid, "active", 1)
+                continue
+            action, children, summary, answer = self.respond(state, state["nodes"][entry["node_id"]],
+                                                              self.material)
+            self.case.root_id = state["tree"]["root_node_id"]
+            self.case.complete(sid, action, children, summary=summary or "Verified.",
+                               answer=answer or "Final answer")
+
+    def enqueued(self):
+        queue = self.case.root / "queue.json"
+        return json.loads(queue.read_text()) if queue.exists() else {}
+
+
+def script(state, node, material):
+    """Choose a response from the attached material, as a real model would."""
+    question = "必要人数の確認は？" if "未定" in material else "2名配置の負担は？"
+    if node["node_id"] == state["tree"]["root_node_id"]:
+        if node["round"] == 1:
+            return "spawn", [("thought", "前調査", 1)], "", None
+        if node["round"] == 2:
+            return "spawn", [("thought", question, 1)], "", None
+        return "answer", (), "", "結論: 人数未定" if "未定" in material else "結論: 2名配置"
+    if node["question"] == "前調査":
+        if node["round"] == 1:
+            return "spawn", [("research", "対象は？", 1)], "", None
+        return "answer", (), "", "対象は中央館。"
+    if node["kind"] == "thought":
+        return "answer", (), "", "検討した。"
+    return None, (), "中央館。", None
