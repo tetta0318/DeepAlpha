@@ -2,7 +2,7 @@
 
 ## 開発再開時の入口
 
-**3A・3B の設計を記録した（実装前）。** 契約は[スライスの入出力契約](slice_contract_v01.md)（未解決4点は推奨案で確定）、木は[問いの木の分岐と集約](question_tree_v01.md)（U1〜U9 は推奨案で設計）。実装順は 3A-1 → 3A-2 → 3B-1 → 3B-2 → 3B-3。**3A-1 はマージ済み**（候補 `fc9c222`、Sol の独立テスト63件と受入 3A-01〜10 合格、統合後 cli・gleaner・research・workspace 全成功）。軽微な残り：判断の題で U+2028/U+2029 が通る（3A-2 で拒否に直す）。**3A-2 もマージ済み**（候補 `8ef9901`、Sol の受入テスト24件・3A-11〜16 合格、書込み順は decision.json → next.json → decision.md → collection.json）。3A は完了。**3B-1（`a289e68`、Sol unit1 32件合格）と 3B-2（Sol unit2 15件合格）もマージ済み。** 進行中：3B-3（`task/3b3-advance` `4fd33ef`、Codex 実装・最新 main 取り込み済み、テスト計96件成功）を Sol の受入スイート（`/tmp/claude-1000/sol-3b/run.sh <commit> all`）で検証中。段階4の設計（`design/4-single-cycle`、Codex 作成）を Sol がレビュー中。**2B は実モデルで完走**（[記録](#2b-の実モデル完走確認保留)）。直前の 2B（`5e98c53`）は独立受入3件、統合後の CLI・workspace・gleaner テスト計15件成功。
+**段階3は完了（2026-12-14 未明）。** 3A（契約、`slice_contract_v01.md`）と 3B（木、`question_tree_v01.md`）をすべてマージ済み。3B-3 は Codex 実装（`908e538` でマージ）、Sol の受入スイート（`/tmp/claude-1000/sol-3b/run.sh <commit> all`）で selftest 6・unit1 32・unit2 15 合格、unit3 21件中4件の失敗はすべて故障注入 `seq=1` が根の `submit` に当たるテスト側の番号付けの誤り（`advance` の登録への注入 `seq≥2` は合格）。**2B は実モデルで完走**（[記録](#2b-の実モデル完走確認保留)）。Gleaner の契約は codex-cli 0.177.3（Gleaner main `a3c3b64`）。**段階4の設計をマージ**（[単発の一周](single_cycle_v01.md)、受入 4A-01〜05・4B-01〜09、未解決 U1〜U5 は推奨案）。次は 4A-1 → 4A-2 → 4B-1 → 4B-2。Codex は git にコミットできないため、Codex の実装はリーダーが worktree でコミットする。
 
 最初に読むのは [開発手順](../AGENTS.md)、[要求仕様のタスク作成](requirements.md#タスクの作成)、[構成案](../ARCHITECTURE.md)と本書の段階1。段階2からは[接続パイロット](gleaner_pilot_v01.md)の固定資料・提出形式・再現手順を再利用する。
 
