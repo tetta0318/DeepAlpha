@@ -27,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     submit = commands.add_parser("submit")
     submit.add_argument("task_id")
     submit.add_argument("--gleaner-config", required=True, type=Path)
+    submit.add_argument("--kind", choices=("research", "thought"), default="research")
     submit.add_argument("--project-id", required=True)
     submit.add_argument("--gleaner-command", default="gleaner")
     collect = commands.add_parser("collect")
@@ -47,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "submit":
             response = submit_task(
                 args.data_dir, args.task_id, config=args.gleaner_config,
-                project_id=args.project_id, command=args.gleaner_command,
+                project_id=args.project_id, command=args.gleaner_command, kind=args.kind,
             )
             print(json.dumps(response))
         else:

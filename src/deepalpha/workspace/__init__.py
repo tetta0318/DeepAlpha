@@ -106,16 +106,22 @@ def load_task(data_dir: Path, task_id: str) -> dict[str, object]:
     return {**record, "schedule": schedule, "cycle": 1}
 
 
-def _replace_json(path: Path, record: dict[str, object]) -> None:
+def _replace_text(path: Path, text: str) -> None:
     pending = NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False)
     temporary = Path(pending.name)
     try:
         with pending:
-            json.dump(record, pending, ensure_ascii=False)
-            pending.write("\n")
+            pending.write(text)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _replace_json(path: Path, record: dict[str, object]) -> None:
+    _replace_text(path, json.dumps(record, ensure_ascii=False) + "\n")
+
+
+_SLICE_FILES = {"spec.json", "brief.md", "decision.json", "decision.md", "next.json", "rejection.json"}
 
 
 class InitialSubmission:
@@ -131,6 +137,57 @@ class InitialSubmission:
         if path.resolve() != path or not path.is_relative_to(base / "attachments"):
             raise InvalidTaskRecord("Attachment reference is outside the task attachments.")
         return path
+
+    def slice_file(self, slice_id: str, name: str) -> Path:
+        try:
+            valid = isinstance(slice_id, str) and str(UUID(slice_id, version=4)) == slice_id
+        except ValueError:
+            valid = False
+        if not valid or name not in _SLICE_FILES:
+            raise InvalidTaskRecord("Invalid slice file reference.")
+        base = self.directory.resolve()
+        path = base / "cycles" / "1" / "slices" / slice_id / name
+        if path.resolve() != path:
+            raise InvalidTaskRecord("Invalid linked slice file reference.")
+        return path
+
+    def write_slice_file(self, slice_id: str, name: str, data: dict | str, *, immutable: bool) -> None:
+        path = self.slice_file(slice_id, name)
+        text = json.dumps(data, ensure_ascii=False) + "\n" if name.endswith(".json") else data
+        if immutable and path.exists():
+            if path.read_bytes() != text.encode("utf-8"):
+                raise InvalidTaskRecord(f"Saved slice file has changed: {name}")
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _replace_text(path, text)
+
+    def read_slice_file(self, slice_id: str, name: str) -> dict | str:
+        path = self.slice_file(slice_id, name)
+        if name.endswith(".json"):
+            record = _read_json(path)
+            if not isinstance(record, dict):
+                raise InvalidTaskRecord(f"Invalid slice record: {name}")
+            return record
+        return path.read_bytes().decode("utf-8")
+
+    def input_file(self, relative: str) -> Path:
+        parts = relative.split("/")
+        if any(part in ("", ".", "..") for part in parts) or "\\" in relative or "\x00" in relative:
+            raise InvalidTaskRecord("Invalid task input reference.")
+        if parts[0] == "attachments" and len(parts) > 1:
+            return self.attachment(relative)
+        if len(parts) == 5 and parts[:3] == ["cycles", "1", "slices"]:
+            return self.slice_file(parts[3], parts[4])
+        raise InvalidTaskRecord("Invalid task input reference.")
+
+    def load_collection(self) -> dict | None:
+        try:
+            record = _read_json(self.cycle / "collection.json")
+        except FileNotFoundError:
+            return None
+        if not isinstance(record, dict):
+            raise InvalidTaskRecord("Invalid collection record.")
+        return record
 
     def load(self) -> dict[str, object] | None:
         try:
@@ -155,7 +212,7 @@ class InitialSubmission:
         ]
         slices.append({
             "slice_id": record["slice_id"],
-            "kind": "research",
+            "kind": record.get("kind", "research"),
             "idempotency_key": record["idempotency_key"],
             "gleaner_task_id": record["gleaner_task_id"],
         })
