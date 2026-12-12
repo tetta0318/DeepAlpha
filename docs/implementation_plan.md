@@ -2,7 +2,7 @@
 
 ## 開発再開時の入口
 
-**3A・3B の設計を記録した（実装前）。** 契約は[スライスの入出力契約](slice_contract_v01.md)（未解決4点は推奨案で確定）、木は[問いの木の分岐と集約](question_tree_v01.md)（U1〜U9 は推奨案で設計）。実装順は 3A-1 → 3A-2 → 3B-1 → 3B-2 → 3B-3。**3A-1 はマージ済み**（候補 `fc9c222`、Sol の独立テスト63件と受入 3A-01〜10 合格、統合後 cli・gleaner・research・workspace 全成功）。軽微な残り：判断の題で U+2028/U+2029 が通る（3A-2 で拒否に直す）。2026-12-13 夜の進行中：3A-2（ブランチ `task/3a2-thought`）と 3B-1（`task/3b1-tree`）は Codex が ChatGPT の利用上限で未コミットのまま止まり、Luna（Sonnet）が同じ worktree で仕上げ中。3A-2 の受入テストを Sol が先行準備。Codex 0.177.3 への契約更新（運用者が選択肢 b を選択）を Sol が Gleaner のブランチ `ops/contract-0.177.3` で準備中。監視付きターンは ChatGPT の利用枠の回復後。3B の受入テストを Sol が先行準備。2B の実モデル完走確認（[保留の記録](#2b-の実モデル完走確認保留)）をテスト目的で再開。直前の 2B（`5e98c53`）は独立受入3件、統合後の CLI・workspace・gleaner テスト計15件成功。
+**3A・3B の設計を記録した（実装前）。** 契約は[スライスの入出力契約](slice_contract_v01.md)（未解決4点は推奨案で確定）、木は[問いの木の分岐と集約](question_tree_v01.md)（U1〜U9 は推奨案で設計）。実装順は 3A-1 → 3A-2 → 3B-1 → 3B-2 → 3B-3。**3A-1 はマージ済み**（候補 `fc9c222`、Sol の独立テスト63件と受入 3A-01〜10 合格、統合後 cli・gleaner・research・workspace 全成功）。軽微な残り：判断の題で U+2028/U+2029 が通る（3A-2 で拒否に直す）。**3A-2 もマージ済み**（候補 `8ef9901`、Sol の受入テスト24件・3A-11〜16 合格、書込み順は decision.json → next.json → decision.md → collection.json）。3A は完了。2026-12-13 夜〜12-14 未明の進行中：3B-1（`task/3b1-tree` `e560d8a`、Sol 検証中）、3B-2（`task/3b2-store` `bd0a7ab`、3B-1 の上、検証待ち）、3B-3（`task/3b3-advance`、3B-2 と 3A-2 を統合した `78c9cf2` の上で Luna（Codex）が実装中）。段階4の設計を Sol（Codex）がブランチ `design/4-single-cycle` で作成中。Codex 0.177.3 への契約更新（運用者が選択肢 b）を Sol が Gleaner の `ops/contract-0.177.3` で準備中。直前の 2B（`5e98c53`）は独立受入3件、統合後の CLI・workspace・gleaner テスト計15件成功。
 
 最初に読むのは [開発手順](../AGENTS.md)、[要求仕様のタスク作成](requirements.md#タスクの作成)、[構成案](../ARCHITECTURE.md)と本書の段階1。段階2からは[接続パイロット](gleaner_pilot_v01.md)の固定資料・提出形式・再現手順を再利用する。
 

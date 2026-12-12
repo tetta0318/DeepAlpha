@@ -57,7 +57,7 @@ def _decode(text: object) -> object:
 def _string(value: object, field: str, maximum: int, *, line: bool = False) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > maximum:
         raise _schema(f"{field} must be non-empty text of at most {maximum} characters.")
-    if line and any(unicodedata.category(char).startswith("C") for char in value):
+    if line and any(char in "\u2028\u2029" or unicodedata.category(char).startswith("C") for char in value):
         raise _schema(f"{field} must not contain line breaks or control characters.")
     return value
 
