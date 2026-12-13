@@ -17,12 +17,13 @@ def _input(path, role, label=None):
 
 
 def _level(node):
-    return node.get("level", 0) if "digest_of" in node else 0
+    return node["digest_of"]["level"] if "digest_of" in node else 0
 
 
 def _label(node):
     if "digest_of" in node:
-        return f"中間まとめ（第{node['level']}段 {node['index']}/{node['count']}）"
+        group = node["digest_of"]
+        return f"中間まとめ（第{group['level']}段 {group['index']}/{group['count']}）"
     return "result.md"
 
 
@@ -30,7 +31,7 @@ def resume_items(state, node_id):
     """Return the top items of a parent: children replaced by their highest enclosing digest."""
     nodes = state["nodes"]
     parent = nodes[node_id]
-    container = {m: d for d in parent.get("digests", []) for m in nodes[d]["members"]}
+    container = {m: d for d in parent.get("digests", []) for m in nodes[d]["digest_of"]["members"]}
     items = []
     for child in parent["children"]:
         while child in container:
@@ -54,9 +55,9 @@ def slice_inputs(state, node, slice_id, current):
     if node["kind"] == "thought":
         inputs.append(_input(slice_path(state, slice_id, "brief"), "brief", "目的・問いの資料"))
     if "digest_of" in node:
-        parent = nodes[node["digest_of"]]
+        parent = nodes[node["parent_node_id"]]
         inputs.append(_input(slice_path(state, parent["slice_id"], "decision"), "material", "親の判断記録"))
-        inputs.extend(_input(nodes[m]["result_path"], "material", _label(nodes[m])) for m in node["members"])
+        inputs.extend(_input(nodes[m]["result_path"], "material", _label(nodes[m])) for m in node["digest_of"]["members"])
         return inputs
     inputs.extend(_input(p, "attachment" if p.startswith("attachments/") else "material")
                   for p in node["inputs"])

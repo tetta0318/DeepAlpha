@@ -160,10 +160,10 @@ class AddTests(TestCase):
         self.assertEqual(parent["children"], before["nodes"][ROOT]["children"])
         node = new["nodes"][ids[1]]
         self.assertEqual((node["kind"], node["status"], node["parent_node_id"], node["parent_slice_id"],
-                          node["parent_round"], node["digest_of"], node["question"]),
-                         ("thought", "pending", ROOT, ROOT, 1, ROOT, "D1-2"))
-        self.assertEqual((node["level"], node["index"], node["count"]), (1, 2, 5))
-        self.assertEqual(node["members"], plan["groups"][1]["members"])
+                          node["parent_round"], node["question"]),
+                         ("thought", "pending", ROOT, ROOT, 1, "D1-2"))
+        self.assertEqual(node["digest_of"], {"level": 1, "index": 2, "count": 5,
+                                             "members": plan["groups"][1]["members"]})
         with self.assertRaises(ValueError):
             digest.add_digests(new, ROOT, plan["groups"][:1], ids[:1],
                                                               [{"question": "q", "completion": ["x"]}])
