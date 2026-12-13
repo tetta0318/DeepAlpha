@@ -11,7 +11,7 @@ from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_task, lock_initial_submission,
     lock_tree, task_directory,
 )
-from .advance import advance_tree, show_tree
+from .advance import AdvanceError, advance_tree, show_tree
 from .cycle import cycle_phase
 from .report import close_cycle
 from .submit import submit_task
@@ -53,6 +53,61 @@ def _read(directory):
         return InitialSubmission(directory).cycle_state()
 
 
+def _slice_workspace(directory, root_id, sid):
+    return InitialSubmission(directory, None if sid == root_id else sid)
+
+
+_ATTENTION_CATEGORIES = ("unresolved_attempt", "paused", "stopped", "unverified_setup", "kickstart_exhausted")
+
+
+def _waiting(directory, state):
+    """List submitted slices with their saved collection diagnostics, in record order."""
+    workspace = InitialSubmission(directory)
+    root_id = (workspace.load() or {}).get("slice_id")
+    waiting = []
+    for entry in state["slices"]:
+        if entry.get("status") != "submitted":
+            continue
+        record = _slice_workspace(directory, root_id, entry["slice_id"]).load_collection() or {}
+        waiting.append({
+            "slice_id": entry["slice_id"], "node_id": entry["node_id"], "kind": entry["kind"],
+            **{key: record.get(key) for key in (
+                "status", "gleaner_state", "checkpoint_revision", "reason", "block", "retry_at", "attempt")},
+        })
+    return waiting
+
+
+def _attention(waiting, gleaner):
+    """Operator-actionable items from the saved Gleaner scheduler record and waiting slices."""
+    items = []
+    if gleaner:
+        for category in gleaner.get("categories") or ():
+            if category in _ATTENTION_CATEGORIES:
+                items.append({"category": category, "reasons": gleaner.get("reasons")})
+        for attempt in gleaner.get("outstanding_settlement") or ():
+            owner = next((w["slice_id"] for w in waiting
+                          if (w["attempt"] or {}).get("attempt_id") == attempt.get("attempt_id")), None)
+            items.append({"category": "unresolved_attempt", "attempt_id": attempt.get("attempt_id"),
+                          "phase": attempt.get("phase"), "settlement_state": attempt.get("settlement_state"),
+                          "recovery_reason": attempt.get("recovery_reason"), "slice_id": owner})
+    for item in waiting:
+        recovery = (item["attempt"] or {}).get("recovery_reason")
+        if item["gleaner_state"] == "blocked" or recovery is not None:
+            items.append({"category": "blocked_slice", "slice_id": item["slice_id"],
+                          "gleaner_state": item["gleaner_state"], "reason": item["reason"],
+                          "recovery_reason": recovery})
+    return items
+
+
+def _step_limit(directory, task_id, state, status, steps, errors):
+    with lock_tree(directory, 1):
+        waiting = _waiting(directory, state)
+        gleaner = InitialSubmission(directory).load_gleaner_status()
+    return {"task_id": task_id, "status": "step_limit", "phase": cycle_phase(state),
+            "tree_status": status, "steps": steps, "waiting": waiting, "gleaner": gleaner,
+            "attention": _attention(waiting, gleaner), "errors": errors}
+
+
 def _closed(task_id, report, steps):
     return {"task_id": task_id, "status": "closed", "kind": report["kind"],
             "report": report["path"], "report_sha256": report["sha256"], "steps": steps}
@@ -84,8 +139,15 @@ def run_cycle(
         state = _read(directory)
 
     before = _snapshot(state)
+    errors = []
     for steps in range(1, max_steps + 1):
-        advance_tree(data_dir, task_id, command=command)
+        try:
+            advance_tree(data_dir, task_id, command=command)
+            errors = []
+        except AdvanceError as exc:
+            if not exc.transient:
+                raise
+            errors = exc.errors
         state = _read(directory)
         status = state["tree"]["status"]
         if status in ("answered", "stopped"):
@@ -96,5 +158,4 @@ def run_cycle(
         if steps < max_steps and after == before:
             sleep(poll_seconds)
         before = after
-    return {"task_id": task_id, "status": "step_limit", "phase": cycle_phase(state),
-            "tree_status": status, "steps": max_steps}
+    return _step_limit(directory, task_id, state, status, max_steps, errors)

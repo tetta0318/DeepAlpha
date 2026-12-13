@@ -211,6 +211,18 @@ class InitialSubmission:
             raise InvalidTaskRecord("Invalid Gleaner submission record.")
         return record
 
+    def save_gleaner_status(self, record: dict[str, object]) -> None:
+        _replace_json(self.cycle / "gleaner_status.json", record)
+
+    def load_gleaner_status(self) -> dict | None:
+        try:
+            record = _read_json(self.cycle / "gleaner_status.json")
+        except FileNotFoundError:
+            return None
+        if not isinstance(record, dict):
+            raise InvalidTaskRecord("Invalid Gleaner status record.")
+        return record
+
     def save_collection(self, record: dict[str, object]) -> None:
         _replace_json(self._record_path("collection.json"), record)
 
