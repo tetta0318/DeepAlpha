@@ -109,3 +109,80 @@ class ResearchRootSubmissionTests(TestCase):
                 project_id="test", task_id=task_id, cycle=1, slice_id=result["slice_id"],
                 question=spec["question"], source_root=workspace, sources=sources)
             self.assertEqual(built, captured[0])
+
+
+class AcquisitionBriefTests(TestCase):
+    """6A-09: brief sources section and goal v2."""
+
+    NOTE = ("取得は種類 acquire の子で1件ずつ要求する。page は下の領域の https URL、search は検索がある情報源だけに使える。"
+            "取得した本文は子の結果として次の回に届く。検索結果は資料を探す手掛かりで、事実の根拠にしない。")
+
+    def spec(self, count=1, **kw):
+        from support import attachments
+        return root_thought_spec(task_id=TASK_ID, slice_id=SLICE_ID, question=REQUEST,
+                                 attachments=attachments(count), spec_version=2, **kw)
+
+    def render(self, spec):
+        from support import catalog_v2
+        return render_brief(spec, request=REQUEST, conditions=CONDITIONS, paths=path_map(spec),
+                            catalog=catalog_v2())
+
+    def test_sources_section_after_children_before_results(self):
+        text = self.render(self.spec())
+        lines = text.splitlines()
+        at = lines.index("## 情報源")
+        self.assertEqual(lines[at - 2].startswith("- "), True)
+        self.assertEqual(lines[at - 4], "## 子に渡せる資料")
+        self.assertEqual(lines[at + 2], self.NOTE)
+        self.assertEqual(lines[at + 4], "- `gov-stats`：政府統計の公開ページ。領域：stats.example.go.jp、data.example.go.jp。検索：あり。起点：https://stats.example.go.jp/、https://data.example.go.jp/top")
+        self.assertEqual(lines[at + 5], "- `lib-docs`：図書館の案内。領域：lib.example.org。検索：なし。起点：なし")
+        self.assertEqual(lines[at + 7], "## 返す成果")
+        self.assertIn("- 子の種類: 調査（research）、思考（thought）、取得（acquire）", lines)
+
+    def test_zero_attachments_lists_sources_without_research(self):
+        text = self.render(self.spec(0))
+        self.assertIn("## 情報源", text)
+        self.assertIn("- 子の種類: 思考（thought）、取得（acquire）", text)
+
+    def test_digest_has_no_sources_and_needs_no_catalog(self):
+        spec = self.spec()
+        spec.update(allowed_actions=["answer"], allowed_child_kinds=[])
+        text = render_brief(spec, request=REQUEST, conditions=CONDITIONS, paths=path_map(spec))
+        self.assertNotIn("## 情報源", text)
+
+    def test_v2_without_catalog_is_rejected_and_v1_ignores_it(self):
+        spec = self.spec()
+        with self.assertRaises(ValueError):
+            render_brief(spec, request=REQUEST, conditions=CONDITIONS, paths=path_map(spec))
+        v1 = thought_spec()
+        self.assertEqual(brief_for(v1), brief_for(v1))
+        self.assertNotIn("## 情報源", brief_for(v1))
+
+    def test_goal_v2_lines(self):
+        goal = thought_goal(self.spec(), "brief.md")
+        self.assertIn('decision_json v2: {"decision_version": 2, "action": "spawn|answer|stop"', goal)
+        self.assertNotIn("decision_json v1", goal)
+        lines = goal.splitlines()
+        spawn = next(i for i, x in enumerate(lines) if x.startswith("spawn:"))
+        self.assertEqual(lines[spawn + 1], 'acquire の子は inputs を [] にし、"request": {"type": "page", "source": 情報源ID, "url": https URL} または {"type": "search", "source": 情報源ID, "query": 検索語（200字以内）} を加える。')
+        self.assertIn('"kind": "research|thought|acquire"', lines[spawn])
+        self.assertIn('answer: "answer": 問いへの回答（evidence 1件以上）, "claims": [{"statement": 主張（500字以内）, "basis": "fact" または "inference", "sources": [evidence の資料パス]}]（1〜30件。取得資料か添付に書かれた事実は fact で sources 1件以上、それ以外は inference）', lines)
+
+    def test_goal_v2_without_acquire_has_no_acquire_line(self):
+        spec = self.spec()
+        spec.update(allowed_actions=["answer"], allowed_child_kinds=[])
+        goal = thought_goal(spec, "brief.md")
+        self.assertNotIn("acquire の子は", goal)
+        self.assertIn('"claims"', goal)
+
+    def test_goal_limit_at_largest_combination(self):
+        spec = self.spec()
+        spec["allowed_actions"] = ["spawn", "answer", "stop"]
+        path = "deepalpha/" + "x" * 60 + "/brief.md"
+        self.assertLessEqual(len(thought_goal(spec, path)), 2000)
+
+    def test_goal_v1_unchanged(self):
+        goal = thought_goal(thought_spec(), "brief.md")
+        self.assertIn('decision_json v1: {"decision_version": 1,', goal)
+        self.assertIn('answer: "answer": 問いへの回答（evidence 1件以上）', goal.splitlines())
+        self.assertNotIn("claims", goal)
