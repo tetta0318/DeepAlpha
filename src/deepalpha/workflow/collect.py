@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from ..gleaner import document_result, document_status
+from ..failpoint import failpoint
+from ..gleaner import GleanerError, document_result, document_status
 from ..research import validate_spec
 from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission
 from .cycle import thought_root_spec
@@ -31,8 +32,12 @@ def collect_task(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
         return collect_slice(workspace, task, command)
 
 
-def collect_slice(workspace, task, command):
-    """Collect one registered slice under the caller's cycle lock."""
+def collect_slice(workspace, task, command, status=None):
+    """Collect one registered slice under the caller's cycle lock.
+
+    ``status`` is an already fetched ``document_statuses`` entry (a dict, or the
+    GleanerError that query produced for this task); None queries Gleaner here.
+    """
     task_id = task["task_id"]
     saved = workspace.load()
     if saved is None or saved.get("gleaner_task_id") is None:
@@ -49,7 +54,10 @@ def collect_slice(workspace, task, command):
     if not isinstance(project_id, str) or not project_id:
         raise InvalidTaskRecord("Invalid saved Gleaner project ID.")
     gleaner_task_id = saved["gleaner_task_id"]
-    status = document_status(command, Path(config), config_digest, gleaner_task_id, project_id)
+    if isinstance(status, GleanerError):
+        raise status
+    if status is None:
+        status = document_status(command, Path(config), config_digest, gleaner_task_id, project_id)
     result_summary = {
         "task_id": task_id,
         "cycle": 1,
@@ -64,6 +72,8 @@ def collect_slice(workspace, task, command):
         result_summary["kind"] = kind
     if status["status"] != "completed":
         workspace.save_collection(result_summary)
+        if status["status"] == "failed":
+            failpoint("collect.committed")
         return result_summary
 
     payload = submitted.get("payload")
@@ -98,4 +108,5 @@ def collect_slice(workspace, task, command):
     if workspace.slice_id is not None:
         result_summary["summary"] = result["fields"]["summary"]
     workspace.save_collection(result_summary)
+    failpoint("collect.committed")
     return {**result_summary, "result": result}

@@ -3,6 +3,7 @@
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from ..failpoint import failpoint
 from ..gleaner import (
     SubmissionError, build_document_submission, enqueue_document, file_digest,
     stage_source, submission_target, validate_source_path,
@@ -59,6 +60,7 @@ def submit_task(
             validate_source_path(item.get("path"))
             workspace.attachment(item["path"])
         reserve_purpose(workspace, task, saved, kind, purpose)
+        failpoint("submit.reserved")
         if kind == "thought":
             spec = thought_root_spec(task, slice_id, workspace.cycle_state())
         else:
@@ -73,8 +75,11 @@ def submit_task(
             if {**upgraded, **saved} != record:
                 raise SubmissionError("Saved submission contents have changed.")
         workspace.save(record, metrics)
+        failpoint("submit.prepared")
         gleaner_task_id, duplicate = register_submission(record, command)
+        failpoint("submit.enqueued")
         workspace.save({**record, "gleaner_task_id": gleaner_task_id}, metrics)
+        failpoint("submit.recorded")
         key = record["idempotency_key"]
 
     return {
@@ -112,9 +117,12 @@ def prepare_submission(workspace, task, spec, target, project_id, *, source_slic
     digests, sizes = {}, {}
     for relative, path in paths.items():
         source = workspace.input_file(relative)
-        digests[path] = file_digest(source)
-        stage_source(root, path, source, digests[path])
-        sizes[path] = (root / path).stat().st_size
+        try:
+            digests[path] = file_digest(source)
+            stage_source(root, path, source, digests[path])
+            sizes[path] = (root / path).stat().st_size
+        except OSError as exc:
+            raise SubmissionError(f"Source is not readable: {path}", code="source_unreadable") from exc
     submission = build_document_submission(
         project_id=project_id, task_id=task_id, cycle=1, slice_id=slice_id,
         question=question, source_root=root, sources=list(paths.values()),
@@ -140,10 +148,14 @@ def register_submission(record, command):
     source_root = Path(record["source_root"])
     for path, expected in record["source_sha256"].items():
         source = source_root / path
-        if source.resolve() != source or file_digest(source) != expected:
-            raise SubmissionError(f"Staged source has changed: {path}")
+        try:
+            changed = source.resolve() != source or file_digest(source) != expected
+        except (OSError, SubmissionError):
+            changed = True
+        if changed:
+            raise SubmissionError(f"Staged source has changed: {path}", code="staged_source_changed")
     task_id, duplicate = enqueue_document(command, Path(record["gleaner_config"]),
                                           record["gleaner_config_sha256"], record["submission"])
     if record["gleaner_task_id"] not in (None, task_id):
-        raise SubmissionError("Gleaner task ID differs from the saved task ID.")
+        raise SubmissionError("Gleaner task ID differs from the saved task ID.", code="task_id_mismatch")
     return task_id, duplicate

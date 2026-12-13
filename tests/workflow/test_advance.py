@@ -270,3 +270,193 @@ class AdvanceTests(TestCase):
 
 def node_path(sid):
     return f"cycles/1/slices/{sid}/result.md"
+
+
+class PartialFailureTests(TestCase):
+    """Per-slice failures do not stop the other slices of one advance (5A-04..10, 5A-15)."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "run"
+        root.mkdir()
+        self.case = Scenario(root)
+        self.case.submit()
+        self.root = self.case.root_id
+
+    def faults(self, *items):
+        put(self.case.root / "faults.json", [{"command": "enqueue", **item} for item in items])
+
+    def status_faults(self, *items):
+        path = self.case.root / "faults.json"
+        put(path, [{"command": "status", **item} for item in items])
+
+    def calls(self, command, result=None):
+        path = self.case.root / "calls.jsonl"
+        lines = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        return [c for c in lines if c["command"] == command and result in (None, c["result"])]
+
+    def spawn_prepared(self, *questions, fail=(1, 2), kind="research"):
+        """Root spawns children; enqueues number `fail` (0-based skip, count) are refused."""
+        case = self.case
+        case.complete(self.root, "spawn", [(kind, q, 1) for q in questions])
+        self.faults({"kind": "fail_before_store", "skip": fail[0], "times": fail[1]})
+        done = case.advance(check=False)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        return [case.node(q)["slice_id"] for q in questions], done
+
+    def statuses(self, ids):
+        by_id = {s["slice_id"]: s["status"] for s in self.case.state["slices"]}
+        return [by_id[i] for i in ids]
+
+    def test_register_failure_isolated_then_resent(self):  # 5A-04(a)
+        case = self.case
+        ids, done = self.spawn_prepared("A?", "B?", "C?", fail=(1, 1))
+        self.assertIn(f"register {ids[1]} command_failed", done.stderr)
+        self.assertEqual(self.statuses(ids), ["submitted", "prepared", "submitted"])
+        self.assertTrue((case.cycle / "tree.md").is_file())
+        self.assertEqual(case.advance().returncode, 0)
+        self.assertEqual(self.statuses(ids), ["submitted"] * 3)
+        stored = [c["key"] for c in self.calls("enqueue", "stored")]
+        self.assertEqual(len(stored), len(set(stored)))
+        self.assertEqual(len(stored), 4)  # root plus three children
+
+    def test_prepare_failure_isolated(self):  # 5A-04(b)
+        case = self.case
+        case.complete(self.root, "spawn", [("research", "A?", 1), ("research", "B?", 2), ("research", "C?", 1)])
+        (case.directory / "attachments/2/short.md").unlink()
+        done = case.advance(check=False)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        second = case.node("B?")
+        self.assertIn(f"prepare {second['node_id']} source_unreadable", done.stderr)
+        self.assertEqual(self.statuses([case.node("A?")["slice_id"], case.node("C?")["slice_id"]]),
+                         ["submitted", "submitted"])
+        self.assertEqual((second["status"], second["slice_id"]), ("pending", second["node_id"]))
+        self.assertNotIn(second["node_id"], [s["slice_id"] for s in case.state["slices"]])
+
+    def test_collect_and_register_errors_together(self):  # 5A-04(c)
+        case = self.case
+        ids, _ = self.spawn_prepared("A?", "B?", "C?", fail=(1, 2))
+        self.assertEqual(self.statuses(ids), ["submitted", "prepared", "prepared"])
+        put(case.root / "faults.json", [
+            {"command": "status", "kind": "fail", "times": 1},
+            {"command": "enqueue", "kind": "conflict", "slice": ids[1]}])
+        done = case.advance(check=False)
+        self.assertEqual(done.returncode, 1)
+        self.assertRegex(done.stderr, rf"collect {ids[0]} command_failed.*; register {ids[1]} idempotency_conflict")
+        self.assertEqual(self.statuses(ids), ["submitted", "prepared", "submitted"])
+
+    def test_conflict_is_permanent(self):  # 5A-05
+        case = self.case
+        ids, _ = self.spawn_prepared("A?", "B?", fail=(0, 1))
+        self.faults({"kind": "conflict", "slice": ids[0]})
+        stored = len(self.calls("enqueue", "stored"))
+        for _ in range(2):
+            done = case.advance(check=False)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("idempotency_conflict", done.stderr)
+        self.assertEqual(self.statuses(ids), ["prepared", "submitted"])
+        self.assertEqual(len(self.calls("enqueue", "stored")), stored)
+
+    def test_changed_payload_resend_conflicts(self):  # 5A-05(b)
+        case = self.case
+        case.complete(self.root, "spawn", [("research", "A?", 1)])
+        self.faults({"kind": "lost_response", "times": 1})
+        self.assertEqual(case.advance(check=False).returncode, 1)
+        sid = case.node("A?")["slice_id"]
+        path = case.cycle / "slices" / sid / "submission.json"
+        record = read(path)
+        record["submission"]["payload"]["goal"] += " changed"
+        put(path, record)
+        done = case.advance(check=False)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("idempotency_conflict", done.stderr)
+        self.assertEqual(self.statuses([sid]), ["prepared"])
+        self.assertEqual(len(self.calls("enqueue", "stored")), 2)
+
+    def test_lost_response_is_transient_and_replayed(self):  # 5A-06
+        case = self.case
+        case.complete(self.root, "spawn", [("research", "A?", 1), ("research", "B?", 1)])
+        self.faults({"kind": "lost_response", "times": 1})
+        done = case.advance(check=False)
+        self.assertEqual(done.returncode, 1)
+        ids = [case.node("A?")["slice_id"], case.node("B?")["slice_id"]]
+        self.assertIn("command_failed", done.stderr)
+        self.assertEqual(self.statuses(ids), ["prepared", "submitted"])
+        self.assertEqual(case.advance().returncode, 0)
+        self.assertEqual(len(self.calls("enqueue", "duplicate")), 1)
+        entry = next(s for s in case.state["slices"] if s["slice_id"] == ids[0])
+        self.assertEqual(entry["gleaner_task_id"], ids[0].replace("-", ""))
+
+    def test_result_unavailable_keeps_record(self):  # 5A-08
+        case = self.case
+        leaf, = self.spawn_leaf()
+        case.status(leaf, "succeeded")
+        done = case.advance(check=False)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(f"collect {leaf} result_unavailable", done.stderr)
+        node = case.node("Leaf?")
+        self.assertEqual((node["status"], node["attempt"]), ("running", 1))
+        self.assertEqual(self.statuses([leaf]), ["submitted"])
+        case.complete(leaf)
+        self.assertEqual(case.advance().returncode, 0)
+        self.assertEqual((case.node("Leaf?")["status"], case.node("Leaf?")["attempt"]), ("answered", 1))
+
+    def spawn_leaf(self):
+        case = self.case
+        case.complete(self.root, "spawn", [("research", "Leaf?", 1)])
+        case.advance()
+        return [case.node("Leaf?")["slice_id"]]
+
+    def test_empty_artifact_root_is_permanent(self):  # 5A-08
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "run"
+        root.mkdir()
+        case = Scenario(root)
+        put(case.config, {"paths": {"workspace_roots": {"document-synthesis": "staged"}, "artifact_root": ""}})
+        case.submit()
+        case.status(case.root_id, "succeeded")
+        done = case.advance(check=False)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("config_invalid", done.stderr)
+
+    def test_late_success_of_failed_attempt_is_ignored(self):  # 5A-10
+        case = self.case
+        first, = self.spawn_leaf()
+        case.status(first, "failed")
+        case.advance()
+        second = case.node("Leaf?")["slice_id"]
+        self.assertNotEqual(first, second)
+        case.complete(first, summary="Late success")
+        case.complete(second, summary="Second success")
+        case.advance()
+        by_id = {s["slice_id"]: s for s in case.state["slices"]}
+        self.assertEqual((by_id[first]["status"], by_id[second]["status"]), ("failed", "completed"))
+        self.assertEqual(read(case.cycle / "slices" / first / "collection.json")["status"], "failed")
+        text = (case.directory / case.node("Leaf?")["result_path"]).read_text()
+        self.assertIn("Second success", text)
+        self.assertNotIn("Late success", text)
+
+    def test_batched_status_single_call(self):  # 5A-15
+        case = self.case
+        questions = [f"Q{i}?" for i in range(30)]
+        branches = [f"T{i}?" for i in range(3)]
+        case.complete(self.root, "spawn", [("thought", q, 1) for q in branches])
+        case.advance()
+        for number, branch in enumerate(branches):
+            case.complete(case.node(branch)["slice_id"], "spawn",
+                          [("research", q, 1) for q in questions[number * 10:number * 10 + 10]])
+        case.advance()
+        ids = [case.node(q)["slice_id"] for q in questions]
+        for sid in ids:
+            case.complete(sid)
+        (case.root / "calls.jsonl").unlink()
+        self.status_faults({"kind": "omit", "slice": ids[7]})
+        done = case.advance(check=False)
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(len(self.calls("status")), 1)
+        self.assertEqual(done.stderr.count("status_task_missing"), 1)
+        self.assertIn(f"collect {ids[7]} status_task_missing", done.stderr)
+        answered = [case.node(q)["status"] for q in questions]
+        self.assertEqual(answered.count("answered"), 29)

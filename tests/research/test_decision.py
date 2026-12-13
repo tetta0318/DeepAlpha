@@ -152,3 +152,76 @@ class FailureTests(TestCase):
         bad = {**fixture("answer"), "evidence": [{"source": "zzz", "note": "x"}]}
         self.assertCode(bad, "decision_action_not_allowed", spec)
         self.assertCode(spawn(child(kind="bogus", inputs=["zzz"])), "decision_child_invalid")
+
+
+class VersionTwoDecisionTests(TestCase):
+    def setUp(self):
+        from deepalpha.research import parse_catalog
+
+        self.spec = {**SPEC, "spec_version": 2, "allowed_child_kinds": ["research", "thought", "acquire"]}
+        self.page = {"type": "page", "source": "docs", "url": "https://EXAMPLE.org/article"}
+        self.search = {"type": "search", "source": "docs", "query": " two words "}
+        entry = {"id": "docs", "description": "Test", "domains": ["example.org"],
+                 "search": "https://example.org/find?q={query}", "min_interval_seconds": 1,
+                 "seeds": ["https://example.org/"], "terms": "https://example.org/terms"}
+        self.catalog = parse_catalog(json.dumps({"catalog_version": 1, "entries": [entry],
+                                                 "pdf_command": None, "user_agent": "Test"}).encode())
+        self.acquire = child(kind="acquire", inputs=[], request=self.page)
+        self.claim = {"statement": "Observed", "basis": "fact", "sources": [SOURCE]}
+        self.answer = {**fixture("answer"), "claims": [self.claim]}
+
+    def parse(self, value):
+        return parse_decision(json.dumps({**value, "decision_version": 2}), self.spec, VISIBLE, catalog=self.catalog)
+
+    def reject(self, value, code):
+        with self.assertRaises(DecisionError) as caught:
+            self.parse(value)
+        self.assertEqual(caught.exception.code, code)
+
+    def test_normalized_requests_and_claim_paths(self):
+        other = {**self.acquire, "key": "b", "question": "Search?", "request": self.search}
+        children = self.parse(spawn(self.acquire, other))["children"]
+        self.assertEqual(children[0]["request"], {**self.page, "url": "https://example.org/article"})
+        self.assertEqual(children[1]["request"], {**self.search, "query": "two words",
+                                                  "url": "https://example.org/find?q=two%20words"})
+        self.assertEqual(self.parse(self.answer)["claims"], [{**self.claim, "sources": [TASK_SOURCE]}])
+
+    def test_acquire_children_and_reason_order(self):
+        schema = "decision_schema_invalid"
+        invalid = "decision_request_invalid"
+        cases = [(child(kind="acquire", inputs=[]), schema),
+                 ({**self.acquire, "extra": 1}, schema), (child(request=self.page), schema),
+                 ({**self.acquire, "inputs": [SOURCE], "request": {}}, "decision_child_invalid")]
+        for request in ({**self.page, "source": "unknown"}, {**self.page, "url": "https://outside.org/"},
+                        {**self.page, "url": "https://example.org/find?q=test"}, {**self.search, "extra": 1}):
+            cases.append(({**self.acquire, "request": request}, invalid))
+        for item, code in cases:
+            with self.subTest(item=item):
+                self.reject(spawn(item, evidence=[{"source": "outside", "note": "x"}]), code)
+        self.reject(spawn({**self.acquire, "request": {}}, child(key="b", question="Q", inputs=[])),
+                    "decision_child_invalid")
+
+    def test_answer_claim_rules(self):
+        self.reject(fixture("answer"), "decision_schema_invalid")
+        self.reject(spawn(self.acquire, claims=[self.claim]), "decision_schema_invalid")
+        for claims in ([], [{**self.claim, "basis": "other"}], [{**self.claim, "sources": []}],
+                       [self.claim, {**self.claim, "statement": " Observed "}],
+                       [{**self.claim, "sources": [SOURCE, SOURCE]}],
+                       [{**self.claim, "sources": [str(i) for i in range(11)]}],
+                       [{**self.claim, "statement": "s" * 501}], [{**self.claim, "extra": 1}],
+                       [{**self.claim, "statement": str(i)} for i in range(31)]):
+            with self.subTest(claims=claims):
+                self.reject({**self.answer, "claims": claims}, "decision_schema_invalid")
+        self.reject({**self.answer, "claims": [{**self.claim, "sources": [BRIEF]}]},
+                    "decision_reference_out_of_scope")
+        inferred = {**self.claim, "basis": "inference", "sources": []}
+        self.assertEqual(self.parse({**self.answer, "claims": [inferred]})["claims"], [inferred])
+
+    def test_versions_and_required_catalog(self):
+        for spec, version in ((SPEC, 2), (self.spec, 1)):
+            with self.subTest(version=version), self.assertRaises(DecisionError) as caught:
+                parse_decision(json.dumps({**self.answer, "decision_version": version}),
+                               spec, VISIBLE, catalog=self.catalog)
+            self.assertEqual(caught.exception.code, "decision_version_unsupported")
+        with self.assertRaisesRegex(ValueError, "catalog"):
+            parse_decision(json.dumps({**self.answer, "decision_version": 2}), self.spec, VISIBLE)

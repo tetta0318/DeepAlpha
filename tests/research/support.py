@@ -44,3 +44,22 @@ def fixture_text(name):
 
 def fixture(name):
     return json.loads(fixture_text(name))
+
+
+def attachments(count):
+    return [{"name": f"{n}.md", "path": f"attachments/1/{n}.md"} for n in "abc"[:count]]
+
+
+def catalog_v2():
+    """A parsed catalog with a searchable source with seeds and a plain one."""
+    from deepalpha.research import parse_catalog
+    return parse_catalog(json.dumps({
+        "catalog_version": 1, "user_agent": "DeepAlphaTest/1.0", "pdf_command": None,
+        "entries": [
+            {"id": "gov-stats", "description": "政府統計の公開ページ", "terms": "統計 人口", "min_interval_seconds": 2,
+             "domains": ["stats.example.go.jp", "data.example.go.jp"],
+             "search": "https://stats.example.go.jp/search?q={query}",
+             "seeds": ["https://stats.example.go.jp/", "https://data.example.go.jp/top"]},
+            {"id": "lib-docs", "description": "図書館の案内", "terms": "開館 時間", "min_interval_seconds": 2,
+             "domains": ["lib.example.org"], "search": None, "seeds": []},
+        ]}).encode("utf-8"))

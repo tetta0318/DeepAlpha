@@ -1,7 +1,9 @@
 """Stateful fake Gleaner driver: each call moves every registered slice one step.
 
 A slice goes queued (waiting), then active with a checkpoint (partial), then succeeded
-with an artifact chosen by a script from the attached material. Usable as an injected sleep.
+with an artifact chosen by a script from the attached material (or action "fail" marks the
+attempt failed). A script returns (action, children, summary, answer[, source]); ``source`` is
+the position of the material cited as evidence (default -1). Usable as an injected sleep.
 """
 
 import fcntl
@@ -22,17 +24,20 @@ class Responder:
         state = self.case.state
         for entry in state["slices"]:
             sid = entry["slice_id"]
-            if entry["status"] != "submitted":
+            if entry.get("status") != "submitted" or self.stage.get(sid, 0) >= 2:
                 continue
             stage = self.stage[sid] = self.stage.get(sid, 0) + 1
             if stage == 1:
                 self.case.status(sid, "active", 1)
                 continue
-            action, children, summary, answer = self.respond(state, state["nodes"][entry["node_id"]],
-                                                              self.material)
             self.case.root_id = state["tree"]["root_node_id"]
+            action, children, summary, answer, *rest = self.respond(
+                state, state["nodes"][entry["node_id"]], self.material)
+            if action == "fail":
+                self.case.status(sid, "failed")
+                continue
             self.case.complete(sid, action, children, summary=summary or "Verified.",
-                               answer=answer or "Final answer")
+                               answer=answer or "Final answer", source=rest[0] if rest else -1)
 
     def enqueued(self):
         queue = self.case.root / "queue.json"
@@ -55,3 +60,25 @@ def script(state, node, material):
     if node["kind"] == "thought":
         return "answer", (), "", "検討した。"
     return None, (), "中央館。", None
+
+
+def reference_script():
+    """Scenario R: root round 2 spawns two branches, each spawns two leaves; one leaf fails once."""
+    failed = []
+
+    def respond(state, node, material):
+        # Reject the first preliminary thought response; its retry produces the normal plan.
+        if node["question"] == "前調査" and node["round"] == 1 and node["attempt"] == 1:
+            return "invalid", (), "", None
+        if node["node_id"] == state["tree"]["root_node_id"] and node["round"] == 2:
+            return "spawn", [("thought", "枝A", 1), ("thought", "枝B", 1)], "", None
+        if node["kind"] == "thought" and node["question"] in ("枝A", "枝B"):
+            if node["round"] == 1:
+                return "spawn", [("research", f"{node['question']}の葉1", 1),
+                                 ("research", f"{node['question']}の葉2", 1)], "", None
+            return "answer", (), "", "検討した。"
+        if node["kind"] == "research" and not failed and node["attempt"] == 1:
+            failed.append(node["node_id"])
+            return "fail", (), "", None
+        return script(state, node, material)
+    return respond

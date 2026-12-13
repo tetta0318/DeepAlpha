@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 
+from ..failpoint import validate
 from ..workflow import (
     EFFORTS, FORMATS, PRIORITIES, InvalidRequest, InvalidTaskId,
     GleanerError, advance_tree, run_cycle, show_tree, collect_task, create_task, show_task, submit_task,
@@ -21,6 +22,13 @@ def _run(args) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(result))
+    for item in result.get("attention", ()):
+        why = item.get("recovery_reason") or item.get("reasons")
+        why = ",".join(why) if isinstance(why, list) else why
+        details = ", ".join(
+            f"{label} {item[key]}" for label, key in (("attempt", "attempt_id"), ("slice", "slice_id")) if item.get(key))
+        line = " ".join(part for part in (item["category"], why) if part)
+        print(f"Attention: {line}" + (f" ({details})" if details else ""), file=sys.stderr)
     return 0 if result["status"] == "closed" else 2
 
 
@@ -56,6 +64,11 @@ def main(argv: list[str] | None = None) -> int:
         subparser.add_argument("task_id")
         subparser.add_argument("--gleaner-command", default="gleaner")
     args = parser.parse_args(argv)
+    try:
+        validate()
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     if args.command == "run":
         return _run(args)

@@ -35,11 +35,16 @@ class Scenario:
         self.directory = root / "data/tasks" / self.task
         self.cycle = self.directory / "cycles/1"
 
-    def cli(self, *args, check=True, stop="", ids=()):
+    def cli(self, *args, check=True, stop="", ids=(), stop_at=None):
+        env = {**os.environ, "PYTHONPATH": str(HERE.parents[1] / "src"),
+               "LOCK_TASK": getattr(self, "task", ""), "STOP_AFTER": stop, "TEST_IDS": json.dumps(ids)}
+        if stop_at is None:
+            env.pop("DEEPALPHA_STOP_AT", None)
+        else:
+            env["DEEPALPHA_STOP_AT"] = stop_at
         return subprocess.run(
             [sys.executable, str(HERE / "run_cli.py"), "--data-dir", str(self.root / "data"), *args],
-            env={**os.environ, "PYTHONPATH": str(HERE.parents[1] / "src"),
-                 "LOCK_TASK": getattr(self, "task", ""), "STOP_AFTER": stop, "TEST_IDS": json.dumps(ids)},
+            env=env,
             capture_output=True, text=True, check=check, stdin=subprocess.DEVNULL,
         )
 
@@ -61,6 +66,14 @@ class Scenario:
     def submission(self, sid):
         base = self.cycle if sid == self.root_id else self.cycle / "slices" / sid
         return read(base / "submission.json")
+
+    def inputs(self, sid):
+        """Return (Gleaner path, role, placed text) for each material of the slice, in order."""
+        record = self.submission(sid)
+        entry = next(s for s in self.state["slices"] if s["slice_id"] == sid)
+        sources = record["submission"]["payload"]["sources"]
+        return [(path, item["role"], (Path(record["source_root"]) / path).read_text())
+                for path, item in zip(sources, entry["inputs"], strict=True)]
 
     def status(self, sid, state, revision=0):
         put(self.root / "status" / sid, {"state": state, "checkpoint_revision": revision,

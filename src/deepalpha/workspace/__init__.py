@@ -10,6 +10,8 @@ import stat
 from tempfile import NamedTemporaryFile
 from uuid import UUID
 
+from ..failpoint import failpoint
+
 
 class InvalidTaskId(ValueError):
     """The task ID is not in canonical UUID v4 form."""
@@ -211,11 +213,24 @@ class InitialSubmission:
             raise InvalidTaskRecord("Invalid Gleaner submission record.")
         return record
 
+    def save_gleaner_status(self, record: dict[str, object]) -> None:
+        _replace_json(self.cycle / "gleaner_status.json", record)
+
+    def load_gleaner_status(self) -> dict | None:
+        try:
+            record = _read_json(self.cycle / "gleaner_status.json")
+        except FileNotFoundError:
+            return None
+        if not isinstance(record, dict):
+            raise InvalidTaskRecord("Invalid Gleaner status record.")
+        return record
+
     def save_collection(self, record: dict[str, object]) -> None:
         _replace_json(self._record_path("collection.json"), record)
 
     def save(self, record: dict, metrics: dict | None = None) -> None:
         _replace_json(self._record_path("submission.json"), record)
+        failpoint("workspace.submission_saved")
         state = self.cycle_state()
         entry = next((s for s in state["slices"] if s["slice_id"] == record["slice_id"]), None)
         if entry is None:
