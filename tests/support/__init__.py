@@ -67,6 +67,14 @@ class Scenario:
         base = self.cycle if sid == self.root_id else self.cycle / "slices" / sid
         return read(base / "submission.json")
 
+    def inputs(self, sid):
+        """Return (Gleaner path, role, placed text) for each material of the slice, in order."""
+        record = self.submission(sid)
+        entry = next(s for s in self.state["slices"] if s["slice_id"] == sid)
+        sources = record["submission"]["payload"]["sources"]
+        return [(path, item["role"], (Path(record["source_root"]) / path).read_text())
+                for path, item in zip(sources, entry["inputs"], strict=True)]
+
     def status(self, sid, state, revision=0):
         put(self.root / "status" / sid, {"state": state, "checkpoint_revision": revision,
                                          "reason": "fixture reason"})

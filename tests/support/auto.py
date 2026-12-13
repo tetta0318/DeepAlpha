@@ -2,7 +2,8 @@
 
 A slice goes queued (waiting), then active with a checkpoint (partial), then succeeded
 with an artifact chosen by a script from the attached material (or action "fail" marks the
-attempt failed). Usable as an injected sleep.
+attempt failed). A script returns (action, children, summary, answer[, source]); ``source`` is
+the position of the material cited as evidence (default -1). Usable as an injected sleep.
 """
 
 import fcntl
@@ -29,14 +30,14 @@ class Responder:
             if stage == 1:
                 self.case.status(sid, "active", 1)
                 continue
-            action, children, summary, answer = self.respond(state, state["nodes"][entry["node_id"]],
-                                                              self.material)
             self.case.root_id = state["tree"]["root_node_id"]
+            action, children, summary, answer, *rest = self.respond(
+                state, state["nodes"][entry["node_id"]], self.material)
             if action == "fail":
                 self.case.status(sid, "failed")
                 continue
             self.case.complete(sid, action, children, summary=summary or "Verified.",
-                               answer=answer or "Final answer")
+                               answer=answer or "Final answer", source=rest[0] if rest else -1)
 
     def enqueued(self):
         queue = self.case.root / "queue.json"
