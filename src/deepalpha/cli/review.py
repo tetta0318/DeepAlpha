@@ -15,7 +15,8 @@ from ..workspace import load_ops
 REASONS = ("cycle_count_unsupported", "previous_cycle_invalid", "cycle_input_budget", "cycle_transition_conflict",
            "submission_target_conflict", "handoff_too_large", "cycle_not_prepared", "review_source_invalid",
            "review_source_conflict", "review_pending", "review_not_continuous", "review_task_closed",
-           "change_report_conflict")
+           "change_report_conflict", "task_stopped", "task_not_stopped", "source_material_required",
+           "unsupported_task_format", "root_purpose_conflict")
 
 
 def now():
