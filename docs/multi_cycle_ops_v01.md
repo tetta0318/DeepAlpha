@@ -2,7 +2,7 @@
 
 図書館の夜間開館を調べるとき、「資料の範囲では配置人数を決められない」は一周の報告になる。回数指定ならその問いを持って次の周に進める。継続なら報告を読める状態で待ち、新しい配置表が届いたときに見直す。実行枠が空くのを待っているだけなら、途中の木をそのまま進める。
 
-本書は段階7の設計案。以下の CLI・保存項目・数値は、現行と明記したものを除き実装候補とする。固定資料で独立して検証できる。添付なしの実調査には段階6が取得・固定した原資料と出典の対応が必要になる。[要求仕様](requirements.md#タスクの作成)・[全体設計](project_design_v03.md#各フェーズを終える条件)
+本書は段階7の設計案。以下の CLI・保存項目・数値は、現行と明記したものを除き実装候補とする。固定資料で独立して検証できる。段階5（[復旧と規模](recovery_scale_v01.md)）と段階6（[資料の取得](source_acquisition_v01.md)）の確定した設計を前提とする。`run --sources` で始めたタスクを「v2 のタスク」、それ以外を「v1 のタスク」と呼ぶ。[要求仕様](requirements.md#タスクの作成)・[全体設計](project_design_v03.md#各フェーズを終える条件)
 
 ## 現行の記録と互換性
 
@@ -19,9 +19,9 @@
 | --- | --- |
 | `create REQUEST [--repeat once\|N\|continuous]` | 既存の作成・照会を保つ。別名 `--cycles 1\|2\|3` は順に once・count(2)・count(3)。両指定、別名の範囲外は引数エラー。`--repeat 4` 以上を含む既存データは元の上限を表示し、段階7での `run`・配分時に `cycle_count_unsupported` とする。3に丸めない。 |
 | `create ... --repeat continuous [--watch-file FILE] [--review-hours H]` | 監視ファイルは任意のローカル通常ファイル。H は正の整数時間（既定24、最大8760）。この2引数は継続用。監視する場合は絶対パスを設定に保存し、初回開始時に読み取った版を第1周の入力として固定する。 |
-| `run ID [--gleaner-config CONFIG] [--project-id PROJECT] [--gleaner-command PATH] [--max-steps N] [--poll-seconds S]` | 指名したタスクを進める。初回は設定とプロジェクトが必須。第1周の登録記録（準備中は予約記録）に宛先を固定し、次周と再開ではその設定パス・内容ハッシュ・資料ルート・プロジェクトを引き継ぐ。指定値との不一致は `submission_target_conflict`。既定120ステップ・5秒。回数指定では残りのステップで次周へ進める。継続では一周の報告を公開したら `waiting_review` で一度返す。待機タスクへの再実行は見直し判定から始める。 |
+| `run ID [--gleaner-config CONFIG] [--project-id PROJECT] [--sources CATALOG] [--gleaner-command PATH] [--max-steps N] [--poll-seconds S]` | 指名したタスクを進める。初回は設定とプロジェクトが必須。第1周の登録記録（準備中は予約記録）に宛先を固定し、次周と再開ではその設定パス・内容ハッシュ・資料ルート・プロジェクトを引き継ぐ。指定値との不一致は `submission_target_conflict`。既定120ステップ・5秒。回数指定では残りのステップで次周へ進める。継続では一周の報告を公開したら `waiting_review` で一度返す。待機タスクへの再実行は見直し判定から始める。 |
 | `review ID [--file FILE]` | 継続の即時見直し。`--file` は明示的な新資料の受付。省略時は監視元を今確認する。`unchanged`、`pending` または `already_pending` と対象周・資料の SHA-256 を返す（資料なしなら `null`）。投入は次の `run`／`dispatch` が行う。 |
-| `dispatch --gleaner-config CONFIG --project-id PROJECT [--gleaner-command PATH] [--turns K]` | 同一データ領域の対象をまとめて進める。K は正の整数、既定1。各機会のタスクID・周・登録キー、エラー一覧と `idle`／`progress` を JSON で返す。起動間隔は運用側で決める。 |
+| `dispatch --gleaner-config CONFIG --project-id PROJECT [--gleaner-command PATH] [--turns K] [--sources CATALOG]` | 同一データ領域の対象をまとめて進める。`--sources` は未開始のタスクだけに使い、`run --sources` と同じ規則で凍結する（開始済みのタスクは保存済みの一覧を使い、照合しない）。`--sources` がなく添付もない未開始のタスクは `source_material_required` として集計し、他を続ける。K は正の整数、既定1。各機会のタスクID・周・登録キー、エラー一覧と `idle`／`progress` を JSON で返す。起動間隔は運用側で決める。 |
 | `stop ID`、`drain ID [--gleaner-command PATH]` | `stop` はタスク停止の確定、`drain` は停止時点で投入済みの仕事の照会。停止規則は下記。 |
 | `show ID`、`tree ID [--cycle N]`、`events ID` | `show` は既存キーに運用状態 `ops_status`、`reason`、最新報告・差分のパス、見直し時刻、保留資料の有無を追加する。`cycle` は公開中の周。`tree` は既定でその周、番号指定で既存の木を表示する。`events` はタスクの通知を JSON 配列で返す。 |
 
@@ -60,19 +60,20 @@ workflow は前周が `closed` であること、`single_cycle.report.{path,sha2
 
 `handoff.md` は UTF-8/LF の決定的な抜粋。前周番号、報告の区分と参照・SHA、終端判断の参照・SHA、根の `title`、報告の回答欄の原文（`answer` または `stop_reason` の先頭2000字）、`open_questions` 全件（v1 の最大20件×500字）、`evidence` の先頭3件の `note`（各200字まで）と変換済みタスク内パスをこの順に載せる。省略時は原文の長さ・省略件数と完全版の参照を付ける。最大64 KiB、字数は Unicode コードポイント。容量超過は `handoff_too_large`。未確認点を黙って落とさない。報告全体・木全体・過去の全ての周を連結しない。ファイル自体の SHA・バイト数を `origin` と提出記録で照合する。
 
-根の入力順は `brief → 依頼の添付（保存順）→ handoff（あれば）→ review-source（あれば）`。再開ではこの後に直前の判断と、前調査を含む直接の子の結果が作成順で続く。根の回1が前調査に渡す `children[0].inputs` はこの順の `child_inputs` 全件。他の枝には判断が明示したものだけを渡す。`spec_version=1` の今周 `cycles/<n>/slices/` と既存の `material` が使える。`decision_json` の行動・キー、`next_version`、Gleaner の workload は v1 のまま。制御項目は workflow のローカル記録だけに置く。[スライス契約](slice_contract_v01.md#スライス指示)
+根の入力順は `brief → 依頼の添付（保存順）→ handoff（あれば）→ review-source（あれば）`。再開ではこの後に直前の判断と、前調査を含む直接の子の結果が作成順で続く。根の回1が前調査に渡す `children[0].inputs` はこの順の `child_inputs` 全件。他の枝には判断が明示したものだけを渡す。今周 `cycles/<n>/slices/` と既存の `material` が使える。spec・decision・`next.json` の版は、v1 のタスクは1、v2 のタスクは2で、全周を通して変えない。新しい版は作らず、Gleaner の workload も変えない。制御項目は workflow のローカル記録だけに置く。[スライス契約](slice_contract_v01.md#スライス指示)
 
 | 入力予算 | 数え方 |
 | --- | --- |
 | 回数指定 | 全周を通せる開始条件を添付1〜36件とする。2周目以降の根の再開は最大例で `1 brief + 36 添付 + 1 引継ぎ + 1 直前判断 + 11 子結果 = 50`。11件は前調査1件と計画時の枝10件。 |
-| 継続 | 新資料1枠も予約し、添付は1〜35件。`1 + 35 + 1 + 1 新資料 + 1 + 11 = 50`。段階6の取得資料を使うときも同じ原資料枠を使う。添付なしで原資料を供給できるのは段階6統合後。 |
-| 任意の枝・追加調査 | 各回で実際の全入力を数える。1判断最大10子でも、複数回の `spawn` で親の `children` は累積する。51件以上は段階5Bの検証済み集約を使える場合だけ短縮。ほかは既存の `input_limit` で止める。入口の添付予算超過は `cycle_input_budget` とし、第1周を投入する前に返す。 |
+| 継続 | 新資料1枠も予約し、添付は1〜35件。`1 + 35 + 1 + 1 新資料 + 1 + 11 = 50`。 |
+| v2 のタスク | 添付の上限は上の2行と同じで、下限は0件。取得した資料は子の結果として数える。 |
+| 任意の枝・追加調査 | 各回で実際の全入力を数える。1判断最大10子でも、複数回の `spawn` で親の `children` は累積する。51件以上になる再開は段階5Bの中間まとめで束ねる（A は引継ぎ・新資料を含む作成時の入力件数。上の上限では A ≤ 37 なので、`input_limit` にはならない）。入口の添付予算超過は `cycle_input_budget` とし、第1周を投入する前に返す。 |
 
-事実の根拠を確認する終点は、タスクの添付、または今周でハッシュ検証した新原資料。`evidence_attachments` の現行の `set(root.inputs)` は使途が広がるので、原資料の明示的な一覧に置き換える。`handoff.md` は過去の判断の説明には使えるが、単独では事実を裏付けない。子の `result.md` や `decision.md` を挟んでも同じ検査を適用する。`review-source.md` を引用した報告には今周の不変コピーと由来が載る。根拠が一つも到達しない `answer` は `cycle_evidence_unreachable`。本文中のリンクを辿って入力権限を広げない。
+事実の根拠を確認する終点（原資料）は、タスクの添付、今周の `review-source.md`、v2 のタスクでは今周の `answered` の page の取得（[段階6の定義](source_acquisition_v01.md#根拠と主張の検査)）。前周の取得資料は今周の原資料ではない。前周の事実を今周の根拠に使うには、今周で取得し直す。`evidence_attachments` の現行の `set(root.inputs)` は使途が広がるので、原資料の明示的な一覧に置き換える。`handoff.md` は過去の判断の説明には使えるが、単独では事実を裏付けない。子の `result.md` や `decision.md` を挟んでも同じ検査を適用する。`review-source.md` を引用した報告には今周の不変コピーと由来が載る。根拠が一つも到達しない `answer` は `cycle_evidence_unreachable`。本文中のリンクを辿って入力権限を広げない。
 
 ### どの時点で十分とするか
 
-`root_summary` の思考が、指定エフォートで結論・順位・採否を左右する問いを判断する。手元の資料で解決できる間は同じ木で `spawn`。報告できる段階で `answer` に指定形式の結論、`reasoning` に十分とした理由・反証・留保、`open_questions` に**次周で取り組むべき重要な問いだけ**を置く。軽微な留保は回答本文に残す。例えば `detailed` は年度・単位・対象の照合と反証まで求め、`overview` は主要な問い・直接の出典・最大の留保を求める。[エフォート別の基準](single_cycle_v01.md#エフォート)
+`root_summary` の思考が、指定エフォートで結論・順位・採否を左右する問いを判断する。手元の資料で解決できる間は同じ木で `spawn`。報告できる段階で `answer` に指定形式の結論、`reasoning` に十分とした理由・反証・留保、`open_questions` に**次周で取り組むべき重要な問いだけ**を置く。軽微な留保は回答本文に残す。そのため、回数指定・継続の根のまとめの完了条件の末尾に「open_questions には、結論・順位・採否を左右し、次の周で調べるべき問いだけを置く。軽微な留保は answer に書き、重要な問いが残らなければ空にする。」を加える（v1 は7件、v2 は9件になる。単発の指示は変えない）。例えば `detailed` は年度・単位・対象の照合と反証まで求め、`overview` は主要な問い・直接の出典・最大の留保を求める。[エフォート別の基準](single_cycle_v01.md#エフォート)
 
 | 確定した根の判断 | count のタスク遷移と `outcome.reason` |
 | --- | --- |
@@ -92,7 +93,7 @@ workflow は受理・適用した終端判断を照合して上表を適用す�
 | 起点 | 判定と更新 |
 | --- | --- |
 | 報告確定 | `next_review_at = outcome.closed_at + H時間` を保存する。待機中はジョブもワーカーも保持せず、`run` は sleep せず終了0。期限到来だけで木を作らない。 |
-| 定期確認 | `run`／`dispatch` が `now >= next_review_at` を検査する。監視元を設定した場合はその時点の内容を読み、最後に取り込んだ版と SHA-256 を比較する。監視元がなければ受領済みの保留資料を調べる。変化も保留もなければ `waiting_review / no_change`、期限を `now + H時間` に更新する。mtime だけの更新・複数回分の期限超過でも0周。 |
+| 定期確認 | `run`／`dispatch` が `now >= next_review_at` を検査する。監視元を設定した場合はその時点の内容を読み、最後に取り込んだ版と SHA-256 を比較する。監視元がなければ受領済みの保留資料を調べる。v2 のタスクは加えて[取得元の点検](#取得元の点検v2-のタスク)を行う。変化も保留もなければ `waiting_review / no_change`、期限を `now + H時間` に更新する。mtime だけの更新・複数回分の期限超過でも0周。 |
 | 即時確認・新資料 | `review ID` は期限前にも同じ比較をする。監視元なしのタスクは `review ID --file FILE` で版を渡せる。監視元ありでは引数なしでそのファイルを再読する（別ファイルの指定は `review_source_conflict`）。資料は空でない UTF-8 テキスト、最大1 MiB、コピーした**同じバイト列**をハッシュする。`review/sources/` に不変公開し、`pending_source` に参照・出所（監視／手動と元名）・受領時刻を保存する。 |
 | 重複と競合 | 保留中の同じ版は `already_pending`、保留なしで消費済みと同じ版は `unchanged`。異なる版がすでに保留なら `review_pending` として先着版を保持し、手動なら消費後に再送、監視なら次の確認で再比較する。監視は確認時点のスナップショットを観測する。読み取り不能・不正資料は `review_source_invalid`、期限・消費位置は進めない。 |
 | 新周開始 | `waiting_review` に保留があれば時刻を待たず、前報告と新資料を固定し、新しい根で `active(n+1) / new_information`。状態公開と同時に保留を消費する。`active(n)` 中の `review` は保留までで、登録済みの入力は再生成しない。初回 `ready` で明示資料を受領した場合は第1周に使う。 |
@@ -100,22 +101,32 @@ workflow は受理・適用した終端判断を照合して上表を適用す�
 
 `next_review_at` の期限前で保留なしの通常起動はファイル読み取りも行わず返す。期限を動かすのは報告確定と期限到来後の変化なし確認だけ。`pending` の再送・期限前の `review` は期限を後ろにずらさない。前の版 A を消費後、B を消費し、再び A が到着した場合は B からの変更として扱う。全期間の既知ハッシュ集合で抑止しない。
 
+### 取得元の点検（v2 のタスク）
+
+継続は「初回の目的に沿って自律的に見直す」ので、ウェブの資料で調べたタスクは、資料の受け渡しがなくても変化に気付く必要がある。期限の到来時と `review ID`（`--file` なし）で、モデルを使わずに次を行う。
+
+1. 対象は直前の確定周の `answered` の取得ノード（page と search）を、根の根拠に使った page、search、その他の page の順に並べ、同じ `type`・`url` を除いた先頭20件。
+2. 段階6の `Fetcher` で、凍結した一覧・robots.txt・ホストごとの間隔を守って取得し、`text_sha256` を前回の点検（なければ直前の周の `fetch.json`）の値と比べる。本文は保存しない。
+3. 結果を `review/probes/<起点の周>-<連番>.json` に不変で保存する（各 URL の前回と今回の SHA-256、理由コード、時刻）。1件でも成功して値が違えば `new_information` とし、`transition` に点検の参照を記録して次周を始める。失敗した URL は変化とみなさず、値は前回のものを保つ。全件失敗なら `waiting_review / probe_failed` とし、期限を `now + H時間` に更新する。
+4. 次周は取得をやり直す（再利用は周の中だけなので、取得資料の `fetches` は周ごとに別になる）。点検の本文は根拠にしない。`handoff.md` に、変化した URL の一覧（最大20件）を加え、最初に確かめる候補とする。
+
+検索結果や、表示のたびに変わる部分を含むページでは、意味のある変化がなくても次周が始まることがある。その場合は `--review-hours` を長くする。一覧にない場所で公表された新しい資料は、検索結果の取得が直前の周にあるときだけ気付ける。点検は `.ops.lock` を持って1回の進行の中で行い、途中で止まったら（記録が未保存なら）最初からやり直す。
+
 ### 結論の変更報告
 
 第1周の `report.md` を基準とする。継続の第2周以降、前周の `outcome` と今周の適用済み終端判断を照合し、双方の**完全な**判断から、結論（`answer` または `stop_reason`）、報告区分、`open_questions` を取り出し `cycles/<n>/changes.md` に保存する。見出しは「比較した報告」「結論の変更」「解決した問い・残った問い」「根拠」。両報告の相対リンク・SHAと新資料へのリンクを付ける。変更のある結論は旧・新の該当行を順に示し、区分の変化（例 `limited → answered`）を併記する。未確認点は前だけ・両方・今だけに分け、各版の原順を保つ。
 
 比較は改行を LF に統一し各行末の空白を除く。結論は行順を保った行差分、問いは同じ正規化後の文単位の一致を使う。新しい報告で表現だけが変わると文字上の変更として出る。意味の同一性を自動判定しない。結論・区分・問いが同じなら「結論・未確認点に変更なし」とし、根拠やスライスIDの差を結論変更に数えない。新情報を検討して結論を維持した場合もこの差分と新しい報告を残す。`changes.md` を報告と同じ不変公開・照合の対象とし、両方のパス・SHAを `outcome` に保存してから `waiting_review` を公開する。再生成時の相違は `change_report_conflict`。
 
-### 段階5の復旧設計との照合前提
+### 段階5・6との接続
 
-`docs/recovery_scale_v01.md` は並行設計中で、この作業ツリーでは参照できない。以下は段階7が必要とする動作で、段階5のキー名・API の確定仕様ではない。
-
-| 境界 | 段階7が仮定する動作 | 統合時の照合 |
+| 境界 | 確定した動作 | 段階7での使い方 |
 | --- | --- | --- |
-| 登録の応答喪失 | 対象周のロック下で保存した payload・資料SHA・冪等キーを再使用し、同一外部IDに収束する。 | `n=2` の受理直後に中断し、再送のキーと登録件数を検査する。ユーザー停止後の扱いは7Cによる。 |
-| quota・部分結果・遅着 | チェックポイントは同じ周・同じ試行に属する。適用済み判断・旧試行・別周の結果を区別できる。 | `waiting/partial` 中に新情報を入れても今の周を復旧し、遅着から親・次周を二重に作らない。 |
-| 確定と集約 | 確定した判断・結果・報告を識別し、同一内容なら再利用できる。5Bの集約を使うなら元結果とSHAに戻れ、実提出で50件に収まる。 | 周確定から次周予約までの各停止点と51件目を試す。集約の契約が未確定なら既存の `input_limit` を使う。 |
-| 排他の所有者 | 周のロックとタスクの周切替・停止を直列化でき、待機中はロックを解放できる。 | 段階5のロック順・保存境界と照合する。独立に別の再試行カウンタや Gleaner の利用枠台帳を設けない。 |
+| 登録の応答喪失 | 保存済みの payload と冪等キーで再送し、同じ外部IDに収束する（5A）。 | 周番号がキーに入るので、周2以降もそのまま使う。ユーザー停止後は再送しない（7C）。 |
+| 待機と誤り | `AdvanceError` がスライスごとの `errors` と `transient` を持ち、`run` は一時的な誤りでは待って続ける。待機理由は `waiting`・`gleaner`・`attention` に出る（5A）。 | `dispatch` は同じ分類で、一時的な誤りのタスクを次の機会に回し、恒久の誤りを集計に載せる。別の再試行回数や利用枠の台帳を作らない。 |
+| 停止点 | `failpoint.py` の `POINTS` と `DEEPALPHA_STOP_AT`。 | 報告と周の確定は既存の `report.written`・`report.closed` を使い、次を加える：`ops.transition_saved`、`ops.cycle_prepared`、`ops.cycle_opened`、`ops.closed`、`dispatch.reserved`、`dispatch.settled`、`stop.recorded`、`event.written`。7A-09・7C-03・7C-07 はこれで止める。 |
+| 中間まとめ | 親の `digests` とまとめノードの `digest_of`（5B）。 | 周の中だけで使う。周をまたぐまとめは `handoff.md`。 |
+| 資料の取得 | 取得ノードは `advance` の中で1回4件まで実行し、Gleaner に登録しない（6A）。一覧は `sources/catalog.json` にタスクで1つ、`started_at` は周ごとの `single_cycle.acquisition`、ホストの記録はタスクで共有。 | 次周も同じ一覧を照合して使い、`started_at` は周の予約時刻にする。`dispatch` の巡回で取得を進めても、登録の機会を消費しない。 |
 
 ## 7C 複数タスクの運用
 
@@ -163,16 +174,17 @@ workflow は受理・適用した終端判断を照合して上表を適用す�
 
 | 単位 | 主な変更ファイルと成果 | 依存 | 主な試験ファイル（`tests/` 基準）・受入 |
 | --- | --- | --- | --- |
-| 7A-1 周別の保存 | `workspace/__init__.py` から周別入出力を `workspace/submission.py` に分離。`workspace/tree.py, workspace/report.py` の周・ロック・過去の目次を指定可能にする。 | 4B-2 | `workspace/test_workspace.py, test_tree.py, test_report.py`。7A-01 |
+| 7A-1 周別の保存 | `workspace/__init__.py` から周別入出力を `workspace/submission.py` に分離。`workspace/tree.py, workspace/report.py` の周・ロック・過去の目次を指定可能にする。 | 6A-7 | `workspace/test_workspace.py, test_tree.py, test_report.py`。7A-01 |
 | 7A-2 周別の一周 | `workflow/submit.py, collect.py, advance.py, run.py, cycle.py, report.py` と `research/report.py` に周を通す。第1周を既定にして資料配置・キー・回収・リンクを一貫させる。 | 7A-1 | `workflow/test_run.py, test_advance.py` と `support/` の周指定。7A-02 |
 | 7A-3 引継ぎと根拠 | `research/handoff.py, research/spec.py, research/cycle.py` と `workflow/cycle.py, report.py`。確定判断の抜粋、根・前調査の入力、実資料への到達検査。`workspace/submission.py` に許可名を追加。 | 7A-2 | `research/test_handoff.py, workflow/test_cycle.py`。7A-03〜05 |
-| 7A-4 回数と周切替 | `workspace/ops.py` に状態・予約・ロック、`workflow/multi_cycle.py` に結果判定と周切替。`workflow/run.py, cli/__init__.py` の `run/create/show/tree` と接続。 | 7A-3、5Aとの照合 | `workflow/test_multi_cycle.py, cli/test_run.py`。7A-06〜09 |
+| 7A-4 回数と周切替 | `workspace/ops.py` に状態・予約・ロック、`workflow/multi_cycle.py` に結果判定と周切替。`workflow/run.py, cli/__init__.py` の `run/create/show/tree` と接続。 | 7A-3 | `workflow/test_multi_cycle.py, cli/test_run.py`。7A-06〜09 |
 | 7B-1 結論差分 | `research/changes.py, workspace/report.py, workflow/report.py`。二つの確定判断から差分を作り報告と共に検証する。 | 7A-4 | `research/test_changes.py, workspace/test_report.py`。7B-01・02 |
 | 7B-2 見直し資料 | `workspace/review.py, workflow/review.py`。一版の不変取り込み・時計と重複判定・保留の管理。初回と次周の原資料を `origin` に結び付ける。 | 7A-3・4 | `workspace/test_review.py, workflow/test_review.py`。7B-03・04 |
-| 7B-3 継続の進行 | `workflow/multi_cycle.py, run.py, cli/review.py, cli/__init__.py`。`create/review/run/show` の継続経路、期限確認・待機・再開と差分確定。 | 7B-1・2、5Aとの照合 | `cli/test_review.py, workflow/test_multi_cycle.py`。7B-05〜07 |
+| 7B-3 継続の進行 | `workflow/multi_cycle.py, run.py, cli/review.py, cli/__init__.py`。`create/review/run/show` の継続経路、期限確認・待機・再開と差分確定。 | 7B-1・2 | `cli/test_review.py, workflow/test_multi_cycle.py`。7B-05〜07 |
+| 7B-4 取得元の点検 | `workflow/probe.py`（新設）、`workflow/multi_cycle.py`、`research/handoff.py`、`workspace/review.py`。期限と `review` での点検、記録、次周の起点。 | 7B-3、6B-1 | `workflow/test_probe.py, cli/test_review.py`。7B-08 |
 | 7C-1 優先度配分 | `workflow/allocation.py, workspace/dispatch.py`。候補集合から重み付きで選び、共有位置・予約を復元する。 | 7A-4 | `workflow/test_allocation.py, workspace/test_dispatch.py`。7C-01・02 |
 | 7C-2 一機会の実行 | `workflow/dispatch.py, advance.py, submit.py, cli/dispatch.py, cli/__init__.py`。根の準備と登録を分離し、回収と最大1件の登録を公開 CLI で接続。 | 7C-1、7B-3 | `workflow/test_dispatch.py, cli/test_dispatch.py`。7C-03・04 |
-| 7C-3 停止と照会 | `workflow/stop.py, workspace/stop.py, cli/stop.py`、`workflow` の進行入口と `cli/__init__.py`。停止確定、登録直前の検査、既知IDの遅着の照会。 | 7C-2、5Aとの照合 | `workflow/test_stop.py, cli/test_stop.py`。7C-05・06 |
+| 7C-3 停止と照会 | `workflow/stop.py, workspace/stop.py, cli/stop.py`、`workflow` の進行入口と `cli/__init__.py`。停止確定、登録直前の検査、既知IDの遅着の照会。 | 7C-2 | `workflow/test_stop.py, cli/test_stop.py`。7C-05・06 |
 | 7C-4 通知と運用 | `workspace/events.py, workspace/tree.py, workflow/multi_cycle.py, workflow/stop.py, cli/__init__.py`。通知の保存・再生成、`events/show/context.md` と上記運用手順を接続する。 | 7C-3、7B-1 | `workspace/test_events.py, cli/test_ops.py`。7C-07・08 |
 
 ## 受入条件
@@ -184,7 +196,7 @@ workflow は受理・適用した終端判断を照合して上表を適用す�
 | 7A-01 | 同一タスクに周1・2を用意し、周2の根・子記録と報告を書いて読む。周1の全ハッシュは同一。周2から周1・`..`・リンク経由の入力は拒否。過去の `tree` 生成で最新 `context.md` の参照は変わらない。 |
 | 7A-02 | 偽で周2の一周を回答まで通す。spec・提出キー・配置先・回収・根拠リンクの番号がすべて2。周1の回収記録の混入は適用されない。従来の単発、手動3Bの根、1A の `show` の回帰試験も通る。 |
 | 7A-03 | 長い前報告と20件の未確認点から次周の根・前調査を準備する。引継ぎは1ファイル・64 KiB以下、結論抜粋2000字、問い20件、報告・終端判断のSHAが原本と一致。再開・再試行でも入力順とハッシュは同じ。別周報告への直入力は0件。 |
-| 7A-04 | 回数指定で添付36件＋引継ぎ＋直前判断＋子11件＋brief が50件で登録できる。37添付は初回登録0件で `cycle_input_budget`。さらに子を1件加えた再開は、5B未接続なら `input_limit`、接続時は50件以下で元の結果を追跡できる。 |
+| 7A-04 | 回数指定で添付36件＋引継ぎ＋直前判断＋子11件＋brief が50件で登録できる。37添付は初回登録0件で `cycle_input_budget`。さらに子を1件加えた再開は中間まとめを経て50件以下になり、元の結果を追跡できる。 |
 | 7A-05 | 前周報告の1バイト改変で `previous_cycle_invalid`、次周登録0。引継ぎだけを直接または子経由で引用した根は `cycle_evidence_unreachable`。同じ回答に確認済み添付の根拠を与えると報告からその添付に到達できる。 |
 | 7A-06 | `--cycles 3 --effort detailed --format ranking`。1周目に重要な問い1件、2周目に原資料の照合結果と空の問いを返す。2報とも指定条件を保持し、`closed/sufficient`、根IDと判断理由を照合でき、3周目の登録0件。1周目で十分な場合も試す。 |
 | 7A-07 | 夜勤人数が未確定の台本を3周続ける。1・2周目は `questions_remain`、3周目は `closed/cycle_limit`（終了0）、未確認点と3つの報告が残り `cycles/4` はない。根の `stop` は `limited` の1報で終了、木の失敗は終了1で新報告なし。 |
@@ -196,6 +208,7 @@ workflow は受理・適用した終端判断を照合して上表を適用す�
 | 7B-04 | 継続の添付35件・前報告・新資料・子11件の再開で50入力、36添付は登録前に拒否。今周の `review-source.md` だけを根拠とした回答から取り込み時の原文・SHAを確認できる。監視元の書換えは既登録の入力を変えない。 |
 | 7B-05 | 偽時計で第1報の確定時刻を固定する。期限1秒前とちょうど期限で `run`、監視元はmtimeだけ変更。いずれも終了0 `waiting_review`、追加登録0、後者だけ期限がH時間進む。別プロセスでも同じ結果。 |
 | 7B-06 | 期限前の `review` と期限到来後の自動確認を別ケースで実行。内容変更から `active(2)` の根は1件、両経路とも2報目の差分を公開し待機。同じ版を再確認しても第3周なし。手動ファイル受付だけの継続も同じ遷移。 |
+| 7B-08 | v2 の継続で、固定ウェブ資料の page 2件（1件は根拠）と search 1件を使った第1報の後、(a) 変化なし、(b) 根拠の page の本文だけ変更、(c) 変更した URL が 503、(d) 全件失敗、(e) 点検の記録の保存前に停止。(a)(c) は次周なしで期限が進み、(b) は周2の根が1件で、`handoff.md` に変わった URL があり、周2は取得をやり直す。(d) は `probe_failed`。(e) の再実行で点検の記録も周も重複しない。点検で Gleaner への登録は0件。 |
 | 7B-07 | 周1の根を queued→blocked→active（checkpointあり）にし、途中で新版を渡し `step_limit` の後に再起動する。同じ外部ID・同じ周を回収し、第1報確定後にのみ保留した版で周2を開始。周1の遅着で親の再実行・周2の根の追加はない。 |
 | 7C-01 | 各階級に常時候補を置き14機会を選ぶ。high 8・normal 4・low 2。同階級で2件を入れると辞書順で交互。候補が low だけなら7機会すべて low。 |
 | 7C-02 | リング途中でプロセスを破棄し、保存位置からの次の選択は中断なしと一致。候補ゼロなら位置不変。共有予約ありの場合も同じキーを再選択する。 |
@@ -218,3 +231,4 @@ workflow は受理・適用した終端判断を照合して上表を適用す�
 | U4 | 優先度を厳密な先着優先で扱う／4対2対1で機会を配る／Gleaner の優先度も変更する | DeepAlpha の投入を4対2対1で配る。低優先度も進み、Gleaner の枠判定を保てる。 |
 | U5 | 停止時に外部ジョブを強制取消／DeepAlpha の投入を止め既知IDを照会 | 投入停止と読取照会。応答喪失・完了競合を扱え、現行の Gleaner 公開操作で検証できる。 |
 | U6 | ローカル通知・全周保持／外部配信・期限付き削除 | まずローカル通知と全周保持。差分・旧資料・根拠を同じタスクから再確認できる。 |
+| U7 | v2 の継続の起点：期限ごとに必ず次周を行う／直前の周で使った URL の本文の変化を点検する／手動だけ | 変化の点検。変化がなければモデルの利用枠を使わず、自律的な見直しになる。動的なページで余分な周が始まる点は間隔で調整する。 |
