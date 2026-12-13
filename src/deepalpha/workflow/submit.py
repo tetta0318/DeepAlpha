@@ -10,6 +10,7 @@ from ..gleaner import (
 )
 from ..research import render_brief, root_research_spec, thought_goal
 from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission
+from .catalog import load_catalog
 from .cycle import reserve_purpose, thought_root_spec
 from .tree import input_sha256
 
@@ -31,7 +32,7 @@ def _slice_id(saved: dict[str, object] | None) -> str:
 
 def submit_task(
     data_dir: Path, task_id: str, *, config: Path, project_id: str, command: str = "gleaner",
-    kind: str = "research", purpose: str | None = None,
+    kind: str = "research", purpose: str | None = None, catalog: bytes | None = None,
 ) -> dict[str, object]:
     task = load_task(data_dir, task_id)
     attachments = task.get("attachments")
@@ -59,14 +60,17 @@ def submit_task(
                 raise InvalidTaskRecord("Invalid saved attachment.")
             validate_source_path(item.get("path"))
             workspace.attachment(item["path"])
-        reserve_purpose(workspace, task, saved, kind, purpose)
+        reserve_purpose(workspace, task, saved, kind, purpose, catalog)
         failpoint("submit.reserved")
+        frozen = None
         if kind == "thought":
-            spec = thought_root_spec(task, slice_id, workspace.cycle_state())
+            state = workspace.cycle_state()
+            frozen = load_catalog(workspace.directory, state)
+            spec = thought_root_spec(task, slice_id, state)
         else:
             spec = root_research_spec(task_id=task_id, slice_id=slice_id, question=task["request"],
                                       attachments=attachments)
-        record, metrics = prepare_submission(workspace, task, spec, target, project_id)
+        record, metrics = prepare_submission(workspace, task, spec, target, project_id, catalog=frozen)
         known_id = saved.get("gleaner_task_id") if saved else None
         record["gleaner_task_id"] = known_id
         if saved is not None:
@@ -93,7 +97,7 @@ def submit_task(
     }
 
 
-def prepare_submission(workspace, task, spec, target, project_id, *, source_slice_id=None):
+def prepare_submission(workspace, task, spec, target, project_id, *, source_slice_id=None, catalog=None):
     """Freeze a slice's spec, sources and registration payload before enqueue."""
     task_id, slice_id = spec["task_id"], spec["slice_id"]
     kind = spec["kind"]
@@ -104,7 +108,7 @@ def prepare_submission(workspace, task, spec, target, project_id, *, source_slic
     question = spec["question"]
     options = {}
     if kind == "thought":
-        brief = render_brief(spec, request=task["request"], conditions=task, paths=paths)
+        brief = render_brief(spec, request=task["request"], conditions=task, paths=paths, catalog=catalog)
         workspace.write_slice_file(slice_id, "brief.md", brief, immutable=True)
         question = thought_goal(spec, paths[spec["inputs"][0]["path"]])
         options["slices"] = ["whole-section"]

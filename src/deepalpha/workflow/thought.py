@@ -18,6 +18,7 @@ def _child_ids(saved_plan: dict) -> list[str]:
 
 def collect_decision(
     workspace: InitialSubmission, spec: dict, mapping: dict, result: dict, collection: dict,
+    catalog: dict | None = None,
 ) -> dict:
     slice_id = spec["slice_id"]
     artifact = collection["artifact"]
@@ -33,7 +34,7 @@ def collect_decision(
                 raise InvalidTaskRecord("Previously collected thought artifact has changed.")
 
     try:
-        decision = parse_decision(result["fields"]["decision_json"], spec, mapping)
+        decision = parse_decision(result["fields"]["decision_json"], spec, mapping, catalog=catalog)
     except DecisionError as exc:
         error = {"code": exc.code, "message": exc.message}
         if workspace.slice_file(slice_id, "decision.json").exists():
@@ -56,7 +57,7 @@ def collect_decision(
         ids = [str(uuid4()) for _ in decision.get("children", [])]
     plan = plan_next(spec, decision, artifact_sha256=artifact["sha256"], child_slice_ids=ids)
     decision_record = {
-        "decision_version": 1, "task_id": spec["task_id"], "cycle": spec["cycle"],
+        "decision_version": spec["spec_version"], "task_id": spec["task_id"], "cycle": spec["cycle"],
         "slice_id": slice_id, "artifact": artifact, "decision": decision,
     }
     workspace.write_slice_file(slice_id, "decision.json", decision_record, immutable=True)

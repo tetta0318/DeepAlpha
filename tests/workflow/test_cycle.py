@@ -1,5 +1,6 @@
 """Exercise single-cycle progression against fixed artifacts and the stateful fake Gleaner."""
 
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -7,10 +8,13 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from deepalpha.workflow import SubmissionError, create_task, cycle_phase, evidence_reachable, submit_task
+from deepalpha.research import CatalogError
+from deepalpha.workflow import (
+    InvalidTaskRecord, SubmissionError, create_task, cycle_phase, evidence_reachable, submit_task,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import FAKE, Scenario, put, read
+from support import FAKE, Scenario, catalog_bytes, put, read, snapshot
 
 FIXTURE = Path(__file__).resolve().parents[2] / "docs/fixtures/general-research-source.md"
 
@@ -206,3 +210,115 @@ class CycleTests(TestCase):
                     with self.assertRaises(SubmissionError):
                         self.submit()
                     self.assertEqual(self.case.state, {"cycle": 1, "slices": []})
+
+
+class AcquisitionStartTests(TestCase):
+    """Reservation, freezing and verification of the source catalog (6A-11)."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.case = Scenario(Path(tmp.name))
+        self.data = self.case.root / "data"
+        self.options = dict(config=self.case.config, project_id="test", command=FAKE, kind="thought",
+                            purpose="single_cycle")
+
+    def task(self, attachments=()):
+        case = self.case
+        case.task = create_task(self.data, "夜間開館は？", attachments=list(attachments))
+        case.directory = self.data / "tasks" / case.task
+        case.cycle = case.directory / "cycles/1"
+        return case
+
+    def start(self, catalog=None):
+        return submit_task(self.data, self.case.task, catalog=catalog, **self.options)
+
+    def refused(self, error, catalog=None):
+        before = snapshot(self.case.root)
+        with self.assertRaises(error):
+            self.start(catalog)
+        self.assertEqual(snapshot(self.case.root), before)
+
+    def test_start_without_attachments_freezes_the_bytes_once(self):
+        case = self.task()
+        data = catalog_bytes()
+        response = self.start(data)
+        self.assertEqual((case.directory / "sources/catalog.json").read_bytes(), data)
+        cycle = case.state["single_cycle"]
+        self.assertEqual(set(cycle), {"version", "status", "preliminary_node_id", "report", "acquisition"})
+        acquisition = cycle["acquisition"]
+        self.assertEqual((cycle["version"], cycle["status"]), (2, "active"))
+        self.assertEqual(acquisition["catalog_path"], "sources/catalog.json")
+        self.assertEqual(acquisition["catalog_sha256"], hashlib.sha256(data).hexdigest())
+        self.assertRegex(acquisition["started_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        spec = read(case.cycle / "slices" / response["slice_id"] / "spec.json")
+        self.assertEqual(spec["spec_version"], 2)
+        self.assertEqual(len(spec["inputs"]), 1)
+
+    def test_same_catalog_and_omitted_catalog_resume(self):
+        case = self.task([self.case.root / "short.md"])
+        first = self.start(catalog_bytes())
+        before = snapshot(case.root)
+        for catalog in (catalog_bytes(), None):
+            again = self.start(catalog)
+            self.assertEqual((again["slice_id"], again["duplicate"]), (first["slice_id"], True))
+        self.assertEqual({k: v for k, v in snapshot(case.root).items() if not k.endswith("calls.jsonl")},
+                         {k: v for k, v in before.items() if not k.endswith("calls.jsonl")})
+
+    def test_refusals_change_nothing(self):
+        # A different catalog on resume, then a version 1 cycle, then fresh refusals.
+        self.task([self.case.root / "short.md"])
+        self.start(catalog_bytes())
+        self.refused(SubmissionError, catalog_bytes(user_agent="Other/2"))
+        self.task([self.case.root / "short.md"])
+        self.start()
+        self.refused(SubmissionError, catalog_bytes())
+        self.task()
+        self.refused(SubmissionError)  # 0 attachments without a catalog
+        self.task([self.case.root / "short.md"])
+        for bad in (b"{", catalog_bytes(catalog_version=2), b"\xff"):
+            self.refused(CatalogError, bad)
+        self.task([self.case.root / "short.md"] * 39)
+        self.refused(SubmissionError, catalog_bytes())
+        self.assertFalse((self.case.directory / "sources").exists())
+
+    def test_version_1_cycle_is_unchanged(self):
+        self.task([self.case.root / "short.md"])
+        response = self.start()
+        self.assertEqual(self.case.state["single_cycle"],
+                         {"version": 1, "status": "active", "preliminary_node_id": None, "report": None})
+        self.assertEqual(read(self.case.cycle / "slices" / response["slice_id"] / "spec.json")["spec_version"], 1)
+        self.assertFalse((self.case.directory / "sources").exists())
+
+    def test_changed_catalog_stops_every_reader(self):
+        case = self.task([self.case.root / "short.md"])
+        self.start(catalog_bytes())
+        path = case.directory / "sources/catalog.json"
+        original = path.read_bytes()
+        for label, damage in (("edited", lambda: path.write_bytes(original + b" ")),
+                              ("invalid", lambda: path.write_bytes(b"{")),
+                              ("deleted", path.unlink)):
+            damage()
+            before = snapshot(case.root)
+            with self.subTest(label):
+                with self.assertRaisesRegex(InvalidTaskRecord, "catalog_changed"):
+                    self.start()
+                for command in ("advance", "collect", "tree"):
+                    extra = () if command == "tree" else ("--gleaner-command", FAKE)
+                    done = case.cli(command, case.task, *extra, check=False)
+                    self.assertEqual(done.returncode, 1, command)
+                    self.assertIn("catalog_changed", done.stderr)
+                self.assertEqual(snapshot(case.root), before)
+            path.write_bytes(original)
+
+    def test_interrupted_reservation(self):
+        case = self.task([self.case.root / "short.md"])
+        saved = case.directory / "sources/catalog.json"
+        saved.parent.mkdir()
+        saved.write_bytes(catalog_bytes())  # the bytes were frozen, then the process stopped
+        self.refused(SubmissionError)  # never a version 1 cycle
+        self.refused(SubmissionError, catalog_bytes(user_agent="Other/2"))
+        self.assertNotIn("single_cycle", case.state)
+        self.start(catalog_bytes())
+        self.assertEqual(case.state["single_cycle"]["version"], 2)
+        self.assertEqual(saved.read_bytes(), catalog_bytes())

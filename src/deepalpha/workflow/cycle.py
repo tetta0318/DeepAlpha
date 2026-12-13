@@ -3,13 +3,17 @@ Progression, registration and report writing belong to callers.
 """
 
 from ..gleaner import SubmissionError
-from ..research import cycle_spec, root_thought_spec
+from ..research import cycle_spec, parse_catalog, root_thought_spec
 from ..workspace import InitialSubmission, save_state
 from . import tree
+from .catalog import check_sources, reserve_acquisition, spec_version
 
 
-def reserve_purpose(workspace, task, saved, kind, purpose):
-    """Check ownership and reserve a new cycle under the initial submission lock."""
+def reserve_purpose(workspace, task, saved, kind, purpose, catalog=None):
+    """Check ownership and reserve a new cycle under the initial submission lock.
+
+    ``catalog`` holds the --sources bytes: it starts a version 2 cycle, or must match one.
+    """
     state = workspace.cycle_state()
     if purpose is None:
         if "single_cycle" in state:
@@ -17,12 +21,23 @@ def reserve_purpose(workspace, task, saved, kind, purpose):
         return
     if purpose != "single_cycle" or kind != "thought":
         raise SubmissionError("A single cycle requires a thought root.")
-    if task["schedule"]["mode"] != "once" or not 1 <= len(task["attachments"]) <= 38:
-        raise SubmissionError("A single cycle requires a one-time task with 1 to 38 attachments.")
-    if "single_cycle" in state:
+    cycle = state.get("single_cycle")
+    if cycle is None and catalog is None and workspace.read_catalog() is not None:
+        raise SubmissionError("A saved source catalog requires the same --sources to continue.")
+    if catalog is not None and cycle is None:
+        parse_catalog(catalog)
+    version2 = catalog is not None or (cycle or {}).get("version") == 2
+    if task["schedule"]["mode"] != "once" or not (0 if version2 else 1) <= len(task["attachments"]) <= 38:
+        raise SubmissionError("A single cycle requires a one-time task with 1 to 38 attachments"
+                              + (" (0 to 38 with a source catalog)." if version2 else "."))
+    if cycle is not None:
+        check_sources(workspace, state, catalog)
         return
     if saved is not None or state["slices"] or "tree" in state:
         raise SubmissionError("The existing root belongs to another purpose.")
+    if catalog is not None:
+        reserve_acquisition(workspace, state, catalog)
+        return
     state["single_cycle"] = {"version": 1, "status": "active", "preliminary_node_id": None, "report": None}
     save_state(workspace.directory, state)
 
@@ -60,7 +75,7 @@ def round_spec(base, role, task):
 def thought_root_spec(task, sid, state):
     """Reproduce the registered spec for both ordinary and reserved thought roots."""
     base = root_thought_spec(task_id=task["task_id"], slice_id=sid, question=task["request"],
-                             attachments=task["attachments"])
+                             attachments=task["attachments"], spec_version=spec_version(state))
     return round_spec(base, "root_preliminary", task) if "single_cycle" in state else base
 
 
@@ -100,6 +115,8 @@ def evidence_reachable(directory, state, sources):
 
 def _root_violation(directory, state, plan, root):
     """Return a stall reason for a purpose-specific violation before applying a plan."""
+    if plan["action"] == "spawn" and any(c["kind"] == "acquire" for c in plan["children"]):
+        return "acquire_unsupported"  # acquire nodes are executed from unit 6A-6 on
     if plan["slice_id"] != root["slice_id"]:
         return None
     if root["round"] == 1 and plan["action"] == "spawn":

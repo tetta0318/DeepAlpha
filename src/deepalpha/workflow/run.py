@@ -12,6 +12,7 @@ from ..workspace import (
     lock_tree, task_directory,
 )
 from .advance import AdvanceError, advance_tree, show_tree
+from .catalog import check_sources
 from .cycle import cycle_phase
 from .report import close_cycle
 from .submit import submit_task
@@ -116,6 +117,7 @@ def _closed(task_id, report, steps):
 def run_cycle(
     data_dir: Path, task_id: str, *, config: Path | None = None, project_id: str | None = None,
     command: str = "gleaner", max_steps: int = 120, poll_seconds: float = 5.0, sleep=time.sleep,
+    catalog: bytes | None = None,
 ) -> dict:
     """Register, advance, wait and close a single cycle; return a closed or step_limit result."""
     if not isinstance(max_steps, int) or max_steps < 1:
@@ -128,11 +130,13 @@ def run_cycle(
         raise SubmissionError("A single cycle requires a one-time task.")
     config, project_id, registered = _saved_target(data_dir, task_id, config, project_id)
     state = _read(directory) if registered else {"slices": []}
+    if registered:
+        check_sources(InitialSubmission(directory), state, catalog)  # before any registration or call
     if state.get("single_cycle", {}).get("status") == "closed":
         return _closed(task_id, close_cycle(data_dir, task_id), 0)
     if not registered:
         submit_task(data_dir, task_id, config=config, project_id=project_id, command=command,
-                    kind="thought", purpose="single_cycle")
+                    kind="thought", purpose="single_cycle", catalog=catalog)
         state = _read(directory)
     if "tree" not in state:
         show_tree(data_dir, task_id)  # open the tree so its creation is not counted as progress
