@@ -206,7 +206,7 @@ class FetchTests(unittest.TestCase):
         transport.get = spy
         fetcher.fetch(helpers.page(GET))
         self.assertEqual({t for t, _ in seen}, {7})
-        self.assertEqual(len({d for _, d in seen}), 1)
+        self.assertAlmostEqual(seen[0][1], seen[-1][1], delta=0.1)  # one deadline for the whole fetch
         self.assertAlmostEqual(seen[0][1] - before, 21, delta=1)
 
 

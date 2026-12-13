@@ -53,6 +53,24 @@ def resolve(host, port):
     return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def is_public(address):
+    """Accept only global unicast addresses, including any IPv4 address embedded in IPv6."""
+    if not address.is_global or address.is_multicast:
+        mapped = getattr(address, "ipv4_mapped", None)
+        return mapped is not None and is_public(mapped)
+    if address.version == 6:
+        embedded = address.sixtofour
+        if address in _NAT64:
+            embedded = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+        if address.teredo is not None:
+            return False
+        return embedded is None or is_public(embedded)
+    return True
+
+
 def pinned_address(resolver, host, timeout, deadline):
     result = queue.Queue(1)
 
@@ -76,8 +94,7 @@ def pinned_address(resolver, host, timeout, deadline):
             address = ipaddress.ip_address(candidate)
         except ValueError:
             raise TransportError("acquire_blocked_address") from None
-        effective = getattr(address, "ipv4_mapped", None) or address
-        if not effective.is_global or effective.is_multicast or "%" in candidate:
+        if "%" in candidate or not is_public(address):
             raise TransportError("acquire_blocked_address")
         if first is None:
             first = str(address)

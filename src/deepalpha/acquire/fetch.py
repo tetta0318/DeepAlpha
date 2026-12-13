@@ -96,7 +96,7 @@ class FetchRun:
         self.kind = request.get("type")
         self.entry = next((e for e in self.catalog["entries"] if e["id"] == self.source), {})
         self.timeout = self.entry.get("timeout_seconds", 20)
-        self.deadline = time.monotonic() + 3 * self.timeout
+        self.deadline = None  # starts with the first request; politeness waits do not consume it
         self.headers = request_headers(self.catalog["user_agent"])
         self.record = dict.fromkeys("final_url reason http_status content_type charset material_kind extractor title body_sha256 body_bytes text_sha256 text_chars robots".split())
         self.record.update(request=request, requested_url=self.url, redirects=[], requests=[],
@@ -125,10 +125,13 @@ class FetchRun:
             interval = max(interval, policy["delay"])
         if previous := state.get("last_request_at"):
             wait = max(0, interval - max(0, age(now, previous)))
-            if wait >= self.deadline - time.monotonic():
-                raise TransportError("acquire_timeout")
             if wait:
+                before = time.monotonic()
                 self.clock.sleep(wait)
+                if self.deadline is not None:
+                    self.deadline += time.monotonic() - before
+        if self.deadline is None:
+            self.deadline = time.monotonic() + 3 * self.timeout
         if time.monotonic() >= self.deadline:
             raise TransportError("acquire_timeout")
         call = dict(url=url, purpose=purpose, started_at=stamp(self.clock.now()),

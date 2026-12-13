@@ -116,14 +116,14 @@
 
 1. **URL。** 渡された URL が `normalize_url` で変わらないこと（変わるなら `acquire_request_invalid`）。
 2. **名前解決と期限。** `resolver(host, 443)`（既定は `socket.getaddrinfo(host, 443, type=SOCK_STREAM)`）を作業スレッドで呼び、`min(timeout, deadline − now)` 秒で打ち切る（超えたら `acquire_timeout`。スレッドは daemon で放置する）。解決の失敗は `acquire_connection_error`。
-3. **接続先の検査と固定。** 解決した全アドレスについて `ipaddress.ip_address(a)` が `is_global` で `is_multicast` でないことを確かめ、1つでも外れれば `acquire_blocked_address`（ほかのアドレスがあっても使わない）。接続は検査したアドレスの最初の1つだけに `connector(address, timeout)`（既定は `socket.create_connection((ip, 443), timeout)`）で行い、名前を解決し直さない（DNS の再束縛を防ぐ）。
+3. **接続先の検査と固定。** 解決した全アドレスについて `ipaddress.ip_address(a)` が `is_global` で `is_multicast` でないことを確かめ、IPv6 に埋め込まれた IPv4（IPv4 射影、6to4、NAT64 `64:ff9b::/96`）も同じ検査にかけ、Teredo は拒否する。1つでも外れれば `acquire_blocked_address`（ほかのアドレスがあっても使わない）。接続は検査したアドレスの最初の1つだけに `connector(address, timeout)`（既定は `socket.create_connection((ip, 443), timeout)`）で行い、名前を解決し直さない（DNS の再束縛を防ぐ）。
 4. **TLS。** `tls(sock, server_hostname=host)`（既定は `ssl.create_default_context()` で TLS 1.2 以上・証明書とホスト名の検証必須の `wrap_socket`）。SNI と証明書の照合は元のホスト名で行う。検証の失敗は `acquire_tls_error`、その他の TLS の失敗は `acquire_connection_error`。
 5. **要求。** `http.client.HTTPConnection` の派生で、`connect` が上の 3・4 のソケットを使う。`putrequest("GET", <パス>[?<クエリ>], skip_accept_encoding=True)` とし、送るヘッダーはちょうど `Host`（元のホスト名）、`User-Agent`、`Accept`、`Accept-Language`、`Accept-Encoding`、`Connection` の6つ（値は[1件の取得手順](#1件の取得手順)）。Cookie、Authorization、Referer、プロキシ関係のヘッダーは送らない。環境変数のプロキシ設定は使わない。
 6. **読み取りの期限。** 状態行・ヘッダー・本文の各読み取りの前にソケットのタイムアウトを `min(timeout, deadline − now)` に設定し、0以下なら `acquire_timeout`。本文は64 KiB ずつ読み、受信の合計が `max_bytes` を超えたら読むのをやめて `oversize` を真にする。少しずつ届く応答も `deadline` で打ち切る。
 7. **応答の形。** `http.client` の解析の失敗（ヘッダー100件超、行が長すぎる、状態行の不正など）は `acquire_protocol_error`。
 8. 例外の対応：`socket.timeout`・`TimeoutError` は `acquire_timeout`、その他の `OSError` は `acquire_connection_error`。
 
-`Fetcher` は通信の前に、要求とすべてのホップの URL について `normalize_url` が変えないこと、`match_source` が要求の `source` と一致すること、page の要求なら検索の窓口でないことを確かめる。外れたら最初の要求では `acquire_request_invalid`、リダイレクト先では `acquire_redirect_blocked` とし、そのホストへは名前解決も含めて何もしない。1件の取得の `deadline` は、最初の要求の開始から `timeout_seconds × 3`（robots.txt とリダイレクトを含む全体）とする。
+`Fetcher` は通信の前に、要求とすべてのホップの URL について `normalize_url` が変えないこと、`match_source` が要求の `source` と一致すること、page の要求なら検索の窓口でないことを確かめる。外れたら最初の要求では `acquire_request_invalid`、リダイレクト先では `acquire_redirect_blocked` とし、そのホストへは名前解決も含めて何もしない。1件の取得の `deadline` は、最初の要求の開始から `timeout_seconds × 3`（robots.txt とリダイレクトを含む全体）とする。同じホストへの間隔を守るための待ちはこの期限に数えない（`Crawl-delay` や `min_interval_seconds` が期限より長い情報源でも取得できるようにするため）。
 
 ### 1件の取得手順
 

@@ -1,6 +1,8 @@
 """6A-07: per-host request spacing driven by an injected clock and a shared HostStore."""
 
+import time
 import unittest
+from unittest import mock
 
 import helpers
 from deepalpha.acquire import Fetcher, TransportError
@@ -23,6 +25,29 @@ class IntervalTests(unittest.TestCase):
         clock.advance(2)
         fetcher.fetch(helpers.page("https://example.com/b"))
         self.assertEqual(clock.sleeps, [5, 3])
+
+    def test_waits_longer_than_the_deadline_do_not_time_out(self):
+        class RealisticClock:
+            """Sleeping moves time.monotonic as well, unlike the virtual clock."""
+
+            def __init__(self, clock):
+                self.clock, self.offset = clock, 0
+
+            def now(self):
+                return self.clock.now()
+
+            def sleep(self, seconds):
+                self.offset += seconds
+                self.clock.sleep(seconds)
+
+        fetcher, _, clock, _ = helpers.make(SCRIPT, tick=0, min_interval_seconds=600)
+        fetcher.clock = realistic = RealisticClock(clock)
+        start = time.monotonic
+        with mock.patch("deepalpha.acquire.fetch.time.monotonic", lambda: start() + realistic.offset):
+            for path in "ab":
+                outcome = fetcher.fetch(helpers.page(f"https://example.com/{path}"))
+                self.assertEqual(outcome.record["outcome"], "retrieved")
+        self.assertEqual(clock.sleeps, [600, 600])
 
     def test_different_hosts_do_not_wait(self):
         fetcher, _, clock, _ = helpers.make(SCRIPT)

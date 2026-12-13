@@ -108,7 +108,8 @@ class TransportTests(unittest.TestCase):
 
     def test_non_public_addresses_are_refused(self):  # 6A-03 (c)
         for address in ("127.0.0.1", "::1", "169.254.169.254", "fd00::1", "0.0.0.0", "100.64.0.1",
-                        "224.0.0.1", "ff02::1", "::ffff:10.0.0.1", "192.168.1.1"):
+                        "224.0.0.1", "ff02::1", "::ffff:10.0.0.1", "192.168.1.1",
+                        "64:ff9b::a00:1", "2002:a00:1::", "2001:0:53aa:64c::1"):
             with self.subTest(address=address):
                 rig = Rig((address,))
                 self.assertEqual(self.code(rig), "acquire_blocked_address")
