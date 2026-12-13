@@ -149,7 +149,9 @@ def prepare_submission(workspace, task, spec, target, project_id, *, source_slic
     question = spec["question"]
     options = {}
     if kind == "thought":
-        brief = render_brief(spec, request=task["request"], conditions=task, paths=paths, catalog=catalog)
+        acquisition = workspace.cycle_state().get("single_cycle", {}).get("acquisition") or {}
+        brief = render_brief(spec, request=task["request"], conditions=task, paths=paths, catalog=catalog,
+                             reference_time=acquisition.get("started_at"))
         workspace.write_slice_file(slice_id, "brief.md", brief, immutable=True)
         question = thought_goal(spec, paths[spec["inputs"][0]["path"]])
         options["slices"] = ["whole-section"]

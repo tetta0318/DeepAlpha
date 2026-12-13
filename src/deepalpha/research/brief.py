@@ -59,10 +59,12 @@ def _gleaner_path(paths: Mapping[str, str], task_path: str) -> str:
 def render_brief(
     spec: Mapping[str, object], *, request: str, conditions: Mapping[str, str | None],
     paths: Mapping[str, str], catalog: Mapping[str, object] | None = None,
+    reference_time: str | None = None,
 ) -> str:
     """Render brief.md deterministically; paths maps task paths to Gleaner paths.
 
     A version 2 spec other than a digest node also lists the source catalog (required).
+    ``reference_time`` is the start of the cycle's acquisition: what is the latest material is judged at that time.
     """
     _thought(spec)
     sources: list[str] = []
@@ -85,7 +87,9 @@ def render_brief(
         "## 依頼条件", "",
         f"- エフォート: {conditions.get('effort')}",
         f"- 出力形式: {conditions.get('format')}",
-        f"- 対象範囲: {'指定なし' if scope is None else scope}", "",
+        f"- 対象範囲: {'指定なし' if scope is None else scope}",
+        *([] if reference_time is None else [
+            f"- 基準時刻: {reference_time}（「現在」「最新」「分析基準時刻」はこの時点を指す。これより後に公表された資料は根拠にしない）"]), "",
         "## 今回の問い", "", spec["question"], "",
         "## 使える資料", "", *(resources or ["この資料のみ"]), "",
         "## 子に渡せる資料", "", *(children or ["なし（調査の子は作れない）"]), "",
