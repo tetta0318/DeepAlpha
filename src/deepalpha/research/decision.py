@@ -1,4 +1,4 @@
-"""Decode and validate decision_json v1. Entries: parse_decision, DecisionError.
+"""Decode and validate decision_json v1 and v2. Entries: parse_decision, DecisionError.
 
 Standard library only. Failures carry the contract's reason code; the first failure wins.
 """
@@ -7,6 +7,8 @@ from collections.abc import Mapping
 import json
 import re
 import unicodedata
+
+from .sources import SourceRequestError, resolve_request
 
 MAX_TEXT = 20000
 _BASE_KEYS = {"decision_version", "action", "title", "reasoning", "evidence", "open_questions"}
@@ -74,11 +76,30 @@ def _exact(value: object, keys: set[str], field: str) -> dict[str, object]:
     return value
 
 
+def _check_claims(claims: object) -> None:
+    statements = set()
+    for claim in _list(claims, "claims", 1, 30):
+        _exact(claim, {"statement", "basis", "sources"}, "A claim")
+        statement = _string(claim["statement"], "statement", 500).strip()
+        if statement in statements:
+            raise _schema("Claim statements must be unique.")
+        statements.add(statement)
+        if claim["basis"] not in ("fact", "inference"):
+            raise _schema("Claim basis must be fact or inference.")
+        sources = _list(claim["sources"], "sources", int(claim["basis"] == "fact"), 10)
+        if not all(isinstance(path, str) for path in sources) or len(set(sources)) != len(sources):
+            raise _schema("Claim sources must be distinct strings.")
+
+
 def _check_schema(data: dict[str, object]) -> dict[str, object]:
     action = data.get("action")
     if not isinstance(action, str) or action not in _ACTION_KEYS:
         raise _schema("action must be spawn, answer or stop.")
-    _exact(data, _BASE_KEYS | _ACTION_KEYS[action], "The decision")
+    v2 = data["decision_version"] == 2
+    keys = _BASE_KEYS | _ACTION_KEYS[action]
+    if v2 and action == "answer":
+        keys.add("claims")
+    _exact(data, keys, "The decision")
     _string(data["title"], "title", 120, line=True)
     _string(data["reasoning"], "reasoning", 4000)
     evidence = _list(data["evidence"], "evidence", 1 if action == "answer" else 0, 20)
@@ -90,11 +111,14 @@ def _check_schema(data: dict[str, object]) -> dict[str, object]:
         _string(item, "open_questions entry", 500)
     if action == "answer":
         _string(data["answer"], "answer", 8000)
+        if v2:
+            _check_claims(data["claims"])
     elif action == "stop":
         _string(data["stop_reason"], "stop_reason", 2000)
     else:
         for child in _list(data["children"], "children", 1, 10):
-            _exact(child, _CHILD_KEYS, "A child")
+            acquire = v2 and isinstance(child, dict) and child.get("kind") == "acquire"
+            _exact(child, _CHILD_KEYS | {"request"} if acquire else _CHILD_KEYS, "A child")
             if not isinstance(child["key"], str) or not _KEY.fullmatch(child["key"]):
                 raise _schema("A child key must match [a-z0-9][a-z0-9-]{0,31}.")
             if not isinstance(child["kind"], str):
@@ -117,6 +141,8 @@ def _check_children(data: dict[str, object], spec: Mapping[str, object]) -> None
             raise DecisionError("decision_child_invalid", "Child keys and questions must be unique.")
         keys.add(child["key"])
         questions.add(child["question"].strip())
+        if child["kind"] == "acquire" and child["inputs"]:
+            raise DecisionError("decision_child_invalid", "An acquire child must have empty inputs.")
         if child["kind"] == "research" and not child["inputs"]:
             raise DecisionError("decision_child_invalid", "A research child needs at least one input.")
 
@@ -128,23 +154,32 @@ def _translate(path: str, allowed: set[str], visible: Mapping[str, str]) -> str:
 
 
 def parse_decision(
-    text: object, spec: Mapping[str, object], visible_paths: Mapping[str, str]
+    text: object, spec: Mapping[str, object], visible_paths: Mapping[str, str], *, catalog: dict | None = None,
 ) -> dict[str, object]:
     """Validate decision text; visible_paths maps Gleaner paths to task paths.
 
     Returns the decision with every referenced path converted to its task path.
     """
+    expected_version = spec["spec_version"]
+    if expected_version == 2 and catalog is None:
+        raise ValueError("A v2 spec requires a catalog.")
     data = _decode(text)
     if not isinstance(data, dict):
         raise DecisionError("decision_not_object", "The top level must be a JSON object.")
     version = data.get("decision_version")
-    if type(version) is not int or version != 1:
-        raise DecisionError("decision_version_unsupported", "decision_version must be the integer 1.")
+    if type(version) is not int or version not in (1, 2) or version != expected_version:
+        raise DecisionError("decision_version_unsupported", f"decision_version must be the integer {expected_version}.")
     _check_schema(data)
     if data["action"] not in spec["allowed_actions"]:
         raise DecisionError("decision_action_not_allowed", f"Action not allowed: {data['action']!r}")
     if data["action"] == "spawn":
         _check_children(data, spec)
+        for child in data["children"]:
+            if version == 2 and child["kind"] == "acquire":
+                try:
+                    child["request"] = resolve_request(child["request"], catalog)
+                except SourceRequestError as exc:
+                    raise DecisionError("decision_request_invalid", str(exc)) from exc
     inputs = {item["path"] for item in spec["inputs"]}
     evidence_ok = {g for g, t in visible_paths.items() if t in inputs}
     child_ok = {g for g, t in visible_paths.items() if t in set(spec["child_inputs"])}
@@ -156,5 +191,11 @@ def parse_decision(
         result["children"] = [
             {**child, "inputs": [_translate(p, child_ok, visible_paths) for p in child["inputs"]]}
             for child in data["children"]
+        ]
+    if version == 2 and data["action"] == "answer":
+        cited = {item["source"] for item in data["evidence"]}
+        result["claims"] = [
+            {**claim, "sources": [_translate(path, cited, visible_paths) for path in claim["sources"]]}
+            for claim in data["claims"]
         ]
     return result

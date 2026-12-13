@@ -91,7 +91,7 @@ class ValidationTests(TestCase):
         self.reject(lambda s: s.pop("completion"))
         self.reject(lambda s: s.update(extra=1))
         self.reject(lambda s: s.update(spec_version=True))
-        self.reject(lambda s: s.update(spec_version=2))
+        self.reject(lambda s: s.update(spec_version=3))
         for field, value in (
             ("task_id", TASK_ID.replace("4111", "1111")), ("slice_id", "x"), ("cycle", 0), ("cycle", True),
             ("cycle", 1.0), ("parent_slice_id", "x"), ("kind", "report"),
@@ -158,3 +158,33 @@ class ValidationTests(TestCase):
         self.reject(lambda s: s.update(completion=["あ" * 501]))
         self.reject(lambda s: s.update(completion=[" "]))
         validate_spec({**thought_spec(), "completion": ["あ" * 500] * 10})
+
+
+class VersionTwoSpecTests(TestCase):
+    def test_child_and_resume_fetch_inputs(self):
+        path = f"cycles/1/fetches/{SLICE_ID}/result.md"
+        node = {"kind": "research", "slice_id": TASK_ID, "parent_slice_id": SLICE_ID,
+                "question": "Q?", "expected_output": "E", "completion_criteria": "C", "inputs": [path]}
+        leaf = child_spec(node, task_id=TASK_ID, cycle=1, spec_version=2)
+        self.assertEqual((leaf["spec_version"], leaf["inputs"][0]["role"]), (2, "material"))
+        inputs = [thought_spec()["inputs"][0], {**leaf["inputs"][0], "role": "child_result"}]
+        resumed = resume_spec({**node, "kind": "thought", "completion": ["C"]}, inputs,
+                              task_id=TASK_ID, cycle=1, slice_id=SLICE_ID, spec_version=2)
+        self.assertEqual(resumed["allowed_child_kinds"], ["research", "thought", "acquire"])
+        for bad_path, role, version in [
+            (path, "material", 1), (path, "attachment", 2),
+            (path.replace("/1/", "/2/"), "material", 2),
+            (path.replace(SLICE_ID, "invalid"), "material", 2),
+            (path.replace("result.md", "body.md"), "material", 2),
+            (path + "/extra", "material", 2),
+        ]:
+            with self.subTest(path=bad_path, role=role, version=version), self.assertRaises(SliceSpecError):
+                validate_spec({**leaf, "spec_version": version, "child_inputs": [bad_path],
+                               "inputs": [{"path": bad_path, "role": role, "label": "Fetch"}]})
+
+    def test_v2_child_kinds_are_an_ordered_subset(self):
+        spec = {**thought_spec([]), "spec_version": 2}
+        validate_spec({**spec, "allowed_child_kinds": ["acquire"]})
+        for kinds in (["acquire", "thought"], ["research"], ["acquire", "acquire"]):
+            with self.subTest(kinds=kinds), self.assertRaises(SliceSpecError):
+                validate_spec({**spec, "allowed_child_kinds": kinds})

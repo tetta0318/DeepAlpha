@@ -11,7 +11,7 @@ from uuid import UUID
 from .spec import BRIEF_LABEL, SliceSpecError
 
 _JUDGMENT = {"spawn": "子の問いを作る", "answer": "問いに答える", "stop": "続行できない"}
-_KIND_TEXT = {"research": "調査", "thought": "思考"}
+_KIND_TEXT = {"research": "調査", "thought": "思考", "acquire": "取得"}
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -38,7 +38,7 @@ def plan_next(
     ):
         raise ValueError("Provide one distinct UUID v4 per child.")
     plan: dict[str, object] = {
-        "next_version": 1, "task_id": spec["task_id"], "cycle": spec["cycle"],
+        "next_version": spec.get("spec_version", 1), "task_id": spec["task_id"], "cycle": spec["cycle"],
         "slice_id": spec["slice_id"], "artifact_sha256": artifact_sha256, "action": action,
     }
     if action == "spawn":
@@ -48,6 +48,7 @@ def plan_next(
                 **{key: child[key] for key in (
                     "key", "kind", "question", "expected_output", "completion_criteria", "inputs",
                 )},
+                **({"request": child["request"]} if child["kind"] == "acquire" else {}),
             }
             for slice_id, child in zip(ids, children)
         ]
@@ -71,6 +72,16 @@ def _line(text: str) -> str:
     return " ".join(text.split())
 
 
+def _claim_lines(claims: Sequence[Mapping[str, object]]) -> list[str]:
+    lines = ["## 主張"]
+    for claim in claims:
+        basis = "事実" if claim["basis"] == "fact" else "推定"
+        sources = "、".join(claim["sources"])
+        suffix = f"（根拠：{sources}）" if sources else ""
+        lines.append(f"- [{basis}] {_line(claim['statement'])}{suffix}")
+    return [*lines, ""]
+
+
 def render_decision_record(
     spec: Mapping[str, object], decision: Mapping[str, object], plan: Mapping[str, object]
 ) -> str:
@@ -82,6 +93,7 @@ def render_decision_record(
         f"- 問い: {_line(spec['question'])}",
         f"- 判断: {_JUDGMENT[action]}", "",
         decision["reasoning"], "",
+        *(_claim_lines(decision["claims"]) if spec["spec_version"] == 2 and action == "answer" else []),
         "## 根拠",
         *([f"- {_link(spec, e['source'])}: {_line(e['note'])}" for e in decision["evidence"]] or ["- なし"]),
         "", "## 未確認点",
@@ -91,8 +103,13 @@ def render_decision_record(
     if action == "spawn":
         for number, child in enumerate(plan["children"], 1):
             shown = [_link(spec, p) for p in child["inputs"]]
+            lines.append(f"{number}. {_KIND_TEXT[child['kind']]}: {_line(child['question'])}")
+            if child["kind"] == "acquire":
+                request = child["request"]
+                detail = (f"page {request['url']}" if request["type"] == "page"
+                          else f"search「{request['query']}」（{request['source']}）")
+                lines.append(f"   - 取得：{detail}")
             lines += [
-                f"{number}. {_KIND_TEXT[child['kind']]}: {_line(child['question'])}",
                 f"   - 期待する成果: {_line(child['expected_output'])}",
                 f"   - 完了条件: {_line(child['completion_criteria'])}",
                 f"   - 渡す資料: {'、'.join(shown) or 'なし'}",

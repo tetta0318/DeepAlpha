@@ -56,39 +56,42 @@ def _attachment_inputs(attachments: Sequence[Mapping[str, str]]) -> list[dict[st
 
 def root_research_spec(
     *, task_id: str, slice_id: str, question: str, attachments: Sequence[Mapping[str, str]],
-    cycle: int = 1,
+    cycle: int = 1, spec_version: int = 1,
 ) -> dict[str, object]:
     """Return the validated spec of the research root (the 2A path)."""
     inputs = _attachment_inputs(attachments)
     return _slice_spec(
-        task_id, cycle, slice_id, "research", None, question, inputs, RESEARCH_COMPLETION)
+        task_id, cycle, slice_id, "research", None, question, inputs, RESEARCH_COMPLETION, spec_version)
 
 
 def root_thought_spec(
     *, task_id: str, slice_id: str, question: str, attachments: Sequence[Mapping[str, str]],
-    cycle: int = 1,
+    cycle: int = 1, spec_version: int = 1,
 ) -> dict[str, object]:
     """Return the validated spec of the thought root: brief first, then every attachment."""
     inputs = _attachment_inputs(attachments)
     brief = {"path": brief_path(cycle, slice_id), "role": "brief", "label": BRIEF_LABEL}
     return _slice_spec(
-        task_id, cycle, slice_id, "thought", None, question, [brief, *inputs], THOUGHT_COMPLETION)
+        task_id, cycle, slice_id, "thought", None, question, [brief, *inputs], THOUGHT_COMPLETION, spec_version)
 
 
-def _slice_spec(task_id, cycle, slice_id, kind, parent, question, inputs, completion):
+def _slice_spec(task_id, cycle, slice_id, kind, parent, question, inputs, completion, spec_version):
     paths = [item["path"] for item in inputs if item["role"] != "brief"]
     thought = kind == "thought"
+    kinds = list(CHILD_KINDS if paths else ("thought",))
+    if spec_version == 2:
+        kinds.append("acquire")
     return validate_spec({
-        "spec_version": 1, "task_id": task_id, "cycle": cycle, "slice_id": slice_id,
+        "spec_version": spec_version, "task_id": task_id, "cycle": cycle, "slice_id": slice_id,
         "kind": kind, "parent_slice_id": parent, "question": question, "inputs": inputs,
         "outputs": list(THOUGHT_OUTPUTS if thought else RESEARCH_OUTPUTS),
         "allowed_actions": list(ACTIONS) if thought else [],
-        "allowed_child_kinds": list(CHILD_KINDS if paths else ("thought",)) if thought else [],
+        "allowed_child_kinds": kinds if thought else [],
         "child_inputs": paths, "completion": list(completion),
     })
 
 
-def child_spec(next_child, *, task_id: str, cycle: int) -> dict:
+def child_spec(next_child, *, task_id: str, cycle: int, spec_version: int = 1) -> dict:
     """Build the first spec from an accepted next.json child."""
     inputs = []
     if next_child["kind"] == "thought":
@@ -99,24 +102,30 @@ def child_spec(next_child, *, task_id: str, cycle: int) -> dict:
         inputs.append({"path": path, "role": role, "label": path.rsplit("/", 1)[-1]})
     return _slice_spec(task_id, cycle, next_child["slice_id"], next_child["kind"],
                        next_child["parent_slice_id"], next_child["question"], inputs,
-                       [next_child["expected_output"], next_child["completion_criteria"]])
+                       [next_child["expected_output"], next_child["completion_criteria"]], spec_version)
 
 
-def resume_spec(node, inputs, *, task_id: str, cycle: int, slice_id: str) -> dict:
+def resume_spec(node, inputs, *, task_id: str, cycle: int, slice_id: str, spec_version: int = 1) -> dict:
     """Build a thought spec with the ordered inputs selected for this round."""
     if node["kind"] != "thought":
         raise SliceSpecError("Only a thought node can resume.")
     return _slice_spec(task_id, cycle, slice_id, "thought", node["parent_slice_id"],
-                       node["question"], [dict(item) for item in inputs], node["completion"])
+                       node["question"], [dict(item) for item in inputs], node["completion"], spec_version)
 
 
-def _validate_path(path: object, cycle: int) -> None:
+def _validate_path(path: object, cycle: int, version: int, role: object) -> None:
     if (
         not isinstance(path, str) or not path or len(path) > 512 or path.startswith("/")
         or "\\" in path or "\x00" in path
         or any(part in ("", ".", "..") for part in path.split("/"))
     ):
         raise SliceSpecError(f"Input path must be a relative POSIX path: {path!r}")
+    if version == 2 and path.startswith(f"cycles/{cycle}/fetches/"):
+        parts = path.split("/")
+        if len(parts) != 5 or parts[4] != "result.md" or role not in ("material", "child_result"):
+            raise SliceSpecError("A fetch input must reference a result.md as material or child_result.")
+        _uuid4(parts[3], "fetch ID")
+        return
     if not path.startswith(("attachments/", f"cycles/{cycle}/slices/")):
         raise SliceSpecError(f"Input path has an unsupported prefix: {path!r}")
 
@@ -129,7 +138,7 @@ def _validate_inputs(spec: Mapping[str, object], kind: str) -> list[str]:
     for position, item in enumerate(inputs):
         if not isinstance(item, dict) or set(item) != {"path", "role", "label"}:
             raise SliceSpecError("Each input needs exactly path, role and label.")
-        _validate_path(item["path"], cycle)
+        _validate_path(item["path"], cycle, spec["spec_version"], item["role"])
         if item["role"] not in ROLES:
             raise SliceSpecError(f"Unknown input role: {item['role']!r}")
         if not _text(item["label"]):
@@ -153,8 +162,8 @@ def validate_spec(spec: object) -> dict[str, object]:
     """Return the spec unchanged when valid; raise SliceSpecError otherwise."""
     if not isinstance(spec, dict) or set(spec) != SPEC_KEYS:
         raise SliceSpecError("Spec keys must match the contract exactly.")
-    if type(spec["spec_version"]) is not int or spec["spec_version"] != 1:
-        raise SliceSpecError("spec_version must be the integer 1.")
+    if type(spec["spec_version"]) is not int or spec["spec_version"] not in (1, 2):
+        raise SliceSpecError("spec_version must be the integer 1 or 2.")
     _uuid4(spec["task_id"], "task_id")
     _uuid4(spec["slice_id"], "slice_id")
     if not _int(spec["cycle"], 1):
@@ -176,7 +185,8 @@ def validate_spec(spec: object) -> dict[str, object]:
             raise SliceSpecError("A research slice has no actions or child kinds.")
     else:
         _validate_list(spec["allowed_actions"], "allowed_actions", ACTIONS, nonempty=True)
-        _validate_list(spec["allowed_child_kinds"], "allowed_child_kinds", CHILD_KINDS, nonempty=False)
+        kinds = (*CHILD_KINDS, "acquire") if spec["spec_version"] == 2 else CHILD_KINDS
+        _validate_list(spec["allowed_child_kinds"], "allowed_child_kinds", kinds, nonempty=False)
     expected = [item["path"] for item in spec["inputs"] if item["role"] != "brief"]
     if spec["child_inputs"] != expected:
         raise SliceSpecError("child_inputs must equal the inputs without the brief, in order.")
