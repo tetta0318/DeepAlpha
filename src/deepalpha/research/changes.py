@@ -77,7 +77,8 @@ def render_changes(previous, current, material=None):
     unchanged = not rows and kinds[0] == kinds[1] and not resolved and not added
     lines = ["# 結論の変更報告", "", "## 比較した報告", ""]
     for label, side in (("前", previous), ("今", current)):
-        lines.append(f"- {label}: {_link(f'第{side['cycle']}周の報告', side['report']['path'], number)}"
+        link = _link(f"第{side['cycle']}周の報告", side["report"]["path"], number)
+        lines.append(f"- {label}: {link}"
                      f" — SHA-256 {side['report']['sha256']}、区分 {_kind(side['decision'])}")
     lines.extend(["", "## 結論の変更", ""])
     lines.append(f"- 区分: {kinds[0]} → {kinds[1]}" if kinds[0] != kinds[1] else f"- 区分: {kinds[1]}（変更なし）")
@@ -93,7 +94,8 @@ def render_changes(previous, current, material=None):
     lines.extend(_group("今だけ（新たな問い）", added))
     lines.extend(["## 根拠", ""])
     for label, side in (("前", previous), ("今", current)):
-        lines.append(f"- {label}の終端判断: {_link(f'第{side['cycle']}周 スライス {side['slice_id']}', side['decision_path'], number)}")
+        link = _link(f"第{side['cycle']}周 スライス {side['slice_id']}", side["decision_path"], number)
+        lines.append(f"- {label}の終端判断: {link}")
     if material:
         lines.append(f"- 新資料: {_link(material.get('name') or material['path'], material['path'], number)}"
                      f" — SHA-256 {material['sha256']}")
