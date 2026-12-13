@@ -133,33 +133,33 @@ def run_cycle(
 def run_cycle_at(
     data_dir: Path, task_id: str, cycle: int, root_slice_id: str, *, config: Path | None = None,
     project_id: str | None = None, command: str = "gleaner", max_steps: int = 120,
-    poll_seconds: float = 5.0, sleep=time.sleep, catalog: bytes | None = None, fetcher=None,
+    poll_seconds: float = 5.0, sleep=time.sleep, catalog: bytes | None = None, fetcher=None, clock=None,
 ) -> dict:
     """Internal entry: open cycle ``cycle`` with the caller's root UUID v4 (cycle 1: the task ID) and run it."""
-    if cycle > 1:
-        directory = task_directory(data_dir, task_id)
-        require_prepared(directory, load_task(data_dir, task_id), cycle, root_slice_id)
+    task = load_task(data_dir, task_id)
+    if cycle > 1 or task["schedule"]["mode"] == "continuous":
+        require_prepared(task_directory(data_dir, task_id), {**task, "task_id": task_id}, cycle, root_slice_id)
     return _run(data_dir, task_id, cycle, root_slice_id, config=config, project_id=project_id,
                 command=command, max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep,
-                catalog=catalog, fetcher=fetcher, counted=True)
+                catalog=catalog, fetcher=fetcher, counted=True, clock=clock)
 
 
 def _run(data_dir, task_id, cycle, root_slice_id, *, config, project_id, command, max_steps, poll_seconds,
-         sleep, catalog, fetcher, counted=False):
+         sleep, catalog, fetcher, counted=False, clock=None):
     if not isinstance(max_steps, int) or max_steps < 1:
         raise ValueError("The step limit must be a positive integer.")
     if not 0 < poll_seconds < math.inf:
         raise ValueError("The poll interval must be a positive finite number of seconds.")
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
-    if cycle == 1 and task["schedule"]["mode"] != "once" and not (counted and task["schedule"]["mode"] == "count"):
+    if cycle == 1 and task["schedule"]["mode"] != "once" and not (counted and task["schedule"]["mode"] in ("count", "continuous")):
         raise SubmissionError("A single cycle requires a one-time task.")
     config, project_id, registered = _saved_target(data_dir, task_id, config, project_id, cycle)
     state = _read(directory, cycle) if registered else {"slices": []}
     if registered:
         check_sources(InitialSubmission(directory, cycle=cycle), state, catalog)  # before any registration or call
     if state.get("single_cycle", {}).get("status") == "closed":
-        return _closed(task_id, close_cycle(data_dir, task_id, cycle), 0, state)
+        return _closed(task_id, close_cycle(data_dir, task_id, cycle, clock), 0, state)
     if not registered:
         submit_task(data_dir, task_id, config=config, project_id=project_id, command=command,
                     kind="thought", purpose="single_cycle", catalog=catalog,
@@ -183,7 +183,7 @@ def _run(data_dir, task_id, cycle, root_slice_id, *, config, project_id, command
         state = _read(directory, cycle)
         status = state["tree"]["status"]
         if status in ("answered", "stopped"):
-            return _closed(task_id, close_cycle(data_dir, task_id, cycle), steps, state)
+            return _closed(task_id, close_cycle(data_dir, task_id, cycle, clock), steps, state)
         if status in ("failed", "stalled"):
             raise RunError(f"The tree is {status}: {state['tree']['reason']}")
         after = _snapshot(state)

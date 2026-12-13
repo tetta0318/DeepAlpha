@@ -7,9 +7,12 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from datetime import datetime, timezone
 from unittest.mock import patch
 
-from deepalpha.workflow import RunError, SubmissionError, create_task, run_counted, run_cycle_at, submit_task
+from deepalpha.workflow import (
+    RunError, SubmissionError, create_task, request_review, run_continuous, run_counted, run_cycle_at, submit_task,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import FAKE, Scenario
@@ -190,3 +193,49 @@ class BudgetAndGuardTests(MultiBase):
             report.write(b" ")
         with self.assertRaises(ValueError):
             self.run_it(multi_script([[]]))
+
+
+class ContinuousWaitTests(MultiBase):
+    """7B-07: a new version during an active cycle only becomes pending; the saved IDs are collected again."""
+
+    repeat = "continuous"
+
+    def test_7b07_late_version_waits_for_the_first_report_and_opens_cycle_two_once(self):
+        case = self.case
+        new = case.root / "new.md"
+        new.write_text("新版\n", encoding="utf-8")
+        clock = lambda: datetime(2026, 5, 1, 9, 0, 0, tzinfo=timezone.utc)
+        frozen = Responder(case, multi_script([OPEN]), "", frozen=True, follow=True)
+
+        def run_it(sleep, steps):
+            return run_continuous(self.data, case.task, config=case.config, project_id="test", command=FAKE,
+                                  poll_seconds=0.5, sleep=sleep, max_steps=steps, clock=clock)
+
+        self.assertEqual(run_it(frozen, 1)["status"], "step_limit")
+        gleaner_id = json.loads((case.cycle / "submission.json").read_text())["gleaner_task_id"]
+        for state, revision in (("queued", 0), ("blocked", 0), ("active", 1)):
+            case.status(case.task, state, revision)
+            result = run_it(frozen, 1)
+            self.assertEqual((result["status"], result["waiting"][0]["gleaner_state"]), ("step_limit", state))
+            if state == "blocked":  # a new version arrives while the cycle waits
+                self.assertEqual(request_review(self.data, case.task, new, clock=clock)["result"], "pending")
+        keys = self.keys()
+        self.assertEqual((self.ops()["status"], self.ops()["current_cycle"]), ("active", 1))
+        self.assertEqual(self.ops()["pending_source"]["sha256"], hashlib.sha256("新版\n".encode()).hexdigest())
+        self.assertEqual(self.cycles(), ["1"])
+
+        responder = Responder(case, multi_script([OPEN]), "", follow=True)
+        result = run_it(responder, 120)  # restart: the same external ID is collected, the cycle closes once
+        self.assertEqual((result["status"], result["cycle"], result["reason"]), ("waiting_review", 1, "review_scheduled"))
+        self.assertEqual(json.loads((case.cycle / "submission.json").read_text())["gleaner_task_id"], gleaner_id)
+        self.assertEqual(self.cycles(), ["1"])  # the pending version did not start a cycle by itself
+        self.assertTrue(set(keys) <= set(self.keys()))
+        before = len(self.state(1)["slices"])
+        late = run_it(responder, 1)  # opens cycle 2 from the pending version, before the due time
+        self.assertEqual((late["status"], late["cycle"]), ("step_limit", 2))
+        self.assertEqual(len(self.state(1)["slices"]), before)
+        self.assertEqual(self.cycles(), ["1", "2"])
+        self.assertEqual(self.state(2)["origin"]["material"]["sha256"], hashlib.sha256(new.read_bytes()).hexdigest())
+        self.assertEqual(self.state(2)["origin"]["material"]["name"], "new.md")
+        self.assertEqual(len([k for k in self.keys() if f":{case.task}:2:" in k and self.state(2)["origin"]["root_slice_id"] in k]), 1)
+        self.assertEqual(self.ops()["pending_source"], None)

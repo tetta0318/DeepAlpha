@@ -1,5 +1,6 @@
 """Run the actual CLI with optional test-only UUIDs and stops at durable checkpoints."""
 
+from datetime import datetime
 import json
 import os
 import sys
@@ -23,6 +24,10 @@ def checkpoint(directory, state):
 
 if __name__ == "__main__":
     advance.save_state = checkpoint
+    if os.environ.get("TEST_NOW"):  # the only clock switch, read here and never by production code
+        import deepalpha.cli.review as cli_review
+        fixed = datetime.fromisoformat(os.environ["TEST_NOW"].replace("Z", "+00:00"))
+        cli_review.utc_now = lambda: fixed
     ids = iter(UUID(int=n, version=4) for n in json.loads(os.environ["TEST_IDS"]))
     if os.environ["TEST_IDS"] != "[]":
         with patch("deepalpha.workflow.advance.uuid4", side_effect=ids), \

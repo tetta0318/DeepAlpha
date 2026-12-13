@@ -19,8 +19,11 @@ def _excerpt(text, limit, full_ref):
     return f"{text[:limit]}\n[省略: 全{len(text)}字のうち先頭{limit}字。完全版: {full_ref}]"
 
 
-def render_handoff(*, cycle: int, report: dict, decision_ref: dict, decision: dict) -> str:
-    """Return the UTF-8/LF handoff text: reference lines, answer, every open question, first notes."""
+def render_handoff(*, cycle: int, report: dict, decision_ref: dict, decision: dict, changed_urls=()) -> str:
+    """Return the UTF-8/LF handoff text: reference lines, answer, every open question, first notes.
+
+    ``changed_urls`` (at most 20, from a source probe) adds the list of places to check first.
+    """
     stopped = decision["action"] == "stop"
     body = decision["stop_reason"] if stopped else decision["answer"]
     questions = decision["open_questions"]
@@ -42,6 +45,9 @@ def render_handoff(*, cycle: int, report: dict, decision_ref: dict, decision: di
         lines.append(f"{i}. {_excerpt(item['note'], NOTE_CHARS, decision_ref['path'])} ({item['source']})")
     if len(evidence) > NOTES:
         lines.append(f"[省略: 全{len(evidence)}件のうち{len(evidence) - NOTES}件。完全版: {decision_ref['path']}]")
+    if changed_urls:
+        lines.extend(["", f"## 取得元の点検で変化した URL（{len(changed_urls)}件、最初に確かめる候補）", ""])
+        lines.extend(f"{i}. {url}" for i, url in enumerate(changed_urls, 1))
     text = "\n".join(lines) + "\n"
     if len(text.encode("utf-8")) > HANDOFF_LIMIT:
         raise HandoffTooLarge("The handoff exceeds 64 KiB.")

@@ -6,24 +6,12 @@ from pathlib import Path
 import sys
 
 from ..failpoint import validate
+from .review import add_review_parser, now, reason_suffix, review_command
 from ..workspace import load_ops
 from ..workflow import (
     EFFORTS, FORMATS, check_catalog, PRIORITIES, InvalidRequest, InvalidTaskId,
     GleanerError, advance_tree, run_task, show_tree, collect_task, create_task, show_task, submit_task,
 )
-
-
-_REASONS = ("cycle_count_unsupported", "previous_cycle_invalid", "cycle_input_budget", "cycle_transition_conflict",
-            "submission_target_conflict", "handoff_too_large", "cycle_not_prepared")
-
-
-def _reason(args, exc) -> str:
-    """Name the reason, task and cycle of a failure of the multi-cycle operations (stderr only)."""
-    code = getattr(exc, "code", None)
-    if code not in _REASONS:
-        return ""
-    ops = load_ops(args.data_dir / "tasks" / args.task_id) if (args.data_dir / "tasks" / args.task_id).is_dir() else None
-    return f" [reason={code} task={args.task_id} cycle={ops['current_cycle'] if ops else 1}]"
 
 
 def _run(args) -> int:
@@ -32,10 +20,10 @@ def _run(args) -> int:
         result = run_task(
             args.data_dir, args.task_id, config=args.gleaner_config, project_id=args.project_id,
             command=args.gleaner_command, max_steps=args.max_steps, poll_seconds=args.poll_seconds,
-            catalog=sources,
+            catalog=sources, clock=now,
         )
     except (OSError, ValueError, GleanerError) as exc:
-        print(f"Error: {exc}{_reason(args, exc)}", file=sys.stderr)
+        print(f"Error: {exc}{reason_suffix(args, exc)}", file=sys.stderr)
         return 1
     print(json.dumps(result))
     for item in result.get("attention", ()):
@@ -45,7 +33,7 @@ def _run(args) -> int:
             f"{label} {item[key]}" for label, key in (("attempt", "attempt_id"), ("slice", "slice_id")) if item.get(key))
         line = " ".join(part for part in (item["category"], why) if part)
         print(f"Attention: {line}" + (f" ({details})" if details else ""), file=sys.stderr)
-    return 0 if result["status"] == "closed" else 2
+    return 0 if result["status"] in ("closed", "waiting_review", "stopped") else 2
 
 
 def _check_sources(args) -> int:
@@ -79,6 +67,9 @@ def main(argv: list[str] | None = None) -> int:
     create.add_argument("--repeat")
     create.add_argument("--cycles", type=int, choices=(1, 2, 3))
     create.add_argument("--attach", action="append", type=Path, default=[])
+    create.add_argument("--watch-file", type=Path)
+    create.add_argument("--review-hours", type=int)
+    add_review_parser(commands)
     commands.add_parser("show").add_argument("task_id")
     submit = commands.add_parser("submit")
     submit.add_argument("task_id")
@@ -113,6 +104,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "run":
         return _run(args)
+    if args.command == "review":
+        return review_command(args)
     if args.command == "check-sources":
         return _check_sources(args)
     try:
@@ -123,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
             task_id = create_task(
                 args.data_dir, args.request, effort=args.effort, format=args.format,
                 priority=args.priority, scope=args.scope, repeat=repeat,
-                attachments=args.attach,
+                attachments=args.attach, watch_file=args.watch_file, review_hours=args.review_hours,
             )
             print(task_id)
         elif args.command == "show":

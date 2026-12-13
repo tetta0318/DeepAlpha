@@ -130,6 +130,14 @@ def _plain(ref):
     return {key: ref[key] for key in ("path", "sha256", "bytes")}
 
 
+def _provenance(ref):
+    """Return where a pending version came from (watch or manual, the original name, when it arrived)."""
+    origin = ref.get("origin")
+    if not origin:
+        return None
+    return {"kind": origin["kind"], "name": origin["name"], "received_at": ref["received_at"]}
+
+
 def _transition(data_dir, task_id, task, directory, ops, clock):
     """Return the saved transition, or create it for the first cycle or a pending source; None when nothing starts."""
     if ops["transition"] is not None:
@@ -149,7 +157,7 @@ def _transition(data_dir, task_id, task, directory, ops, clock):
         return None
     ref = ops["pending_source"] or ref
     ops["transition"] = {"cycle": cycle, "root_slice_id": root, "previous_report_sha256": sha,
-                         "source": _plain(ref), "trigger": "new_information"}
+                         "source": _plain(ref), "trigger": "new_information", "provenance": _provenance(ref)}
     save_ops(directory, ops)
     failpoint("ops.transition_saved")
     return ops["transition"]
@@ -179,7 +187,8 @@ def open_review_cycle(data_dir: Path, task_id: str, *, target: dict | None = Non
                                       code="cycle_transition_conflict")
         source = transition["source"]
         prepare_cycle_inputs(data_dir, task_id, transition["cycle"], transition["root_slice_id"],
-                             source=source, trigger=transition["trigger"])
+                             source=source, trigger=transition["trigger"],
+                             provenance=transition.get("provenance"))
         failpoint("ops.cycle_prepared")
         pending = ops["pending_source"]
         ops.update(current_cycle=transition["cycle"], status="active", reason=None, transition=None,

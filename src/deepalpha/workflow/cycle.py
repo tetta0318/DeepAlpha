@@ -38,7 +38,7 @@ def reserve_purpose(workspace, task, saved, kind, purpose, catalog=None):
         parse_catalog(catalog)
     version2 = catalog is not None or (cycle or {}).get("version") == 2
     mode = task["schedule"]["mode"]
-    if mode == "count":
+    if mode in ("count", "continuous"):
         check_input_budget(task, version2)
     elif mode != "once" or not (0 if version2 else 1) <= len(task["attachments"]) <= 38:
         raise SubmissionError("A single cycle requires a one-time task with 1 to 38 attachments"
@@ -100,12 +100,14 @@ def require_prepared(directory, task, cycle, root_slice_id):
     elif mode not in ("count", "continuous"):
         raise SubmissionError("A cycle after the first requires a counted or continuous task.")
     try:
-        origin = InitialSubmission(directory, cycle=cycle).cycle_state().get("origin")
+        state = InitialSubmission(directory, cycle=cycle).cycle_state()
     except (OSError, ValueError):
-        origin = None
+        state = {}
+    origin = state.get("origin")
     if origin is None and cycle == 1:
         ops = load_ops(directory)
-        if not task["schedule"].get("watch_file") and (ops is None or ops["pending_source"] is None):
+        started = "single_cycle" in state  # reserved without a source: a later version only becomes pending
+        if started or not task["schedule"].get("watch_file") and (ops is None or ops["pending_source"] is None):
             return
     if (not origin or origin.get("root_slice_id") != root_slice_id
             or origin.get("trigger") != ("count" if mode == "count" else "new_information")):
