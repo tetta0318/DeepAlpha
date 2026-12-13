@@ -28,6 +28,16 @@ if __name__ == "__main__":
         import deepalpha.cli.review as cli_review
         fixed = datetime.fromisoformat(os.environ["TEST_NOW"].replace("Z", "+00:00"))
         cli_review.utc_now = lambda: fixed
+    if os.environ.get("TEST_PROBE_STOP"):  # stop the process before or after the source probe is saved
+        import deepalpha.workflow.probe as probe
+        real_save, when = probe.save_probe, os.environ["TEST_PROBE_STOP"]
+
+        def stopping_save(directory, record):
+            if when == "before_save":
+                os._exit(93)
+            real_save(directory, record)
+            os._exit(94)
+        probe.save_probe = stopping_save
     ids = iter(UUID(int=n, version=4) for n in json.loads(os.environ["TEST_IDS"]))
     if os.environ["TEST_IDS"] != "[]":
         with patch("deepalpha.workflow.advance.uuid4", side_effect=ids), \

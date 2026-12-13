@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -10,6 +11,11 @@ from unittest import TestCase
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import FAKE, Scenario
 from support.auto import Responder, multi_script
+from support.web_model import WebScenario, web_model
+
+SRC = str(Path(__file__).resolve().parents[2] / "src")
+WEB = Path(__file__).resolve().parents[2] / "docs/fixtures/web"
+REQUEST = "星川市立図書館の夜間開館の試行結果は？"
 
 T0 = "2026-05-01T09:00:00Z"
 HOURS = 2
@@ -179,3 +185,93 @@ class ManualOnlyTests(ContinuousBase):
         self.assertTrue((self.case.directory / "cycles/2/changes.md").is_file())
         self.assertIn("manual.md", (self.case.directory / "cycles/2/changes.md").read_text())
         self.assertEqual(json.loads(self.review("--file", str(manual)).stdout)["result"], "unchanged")
+
+
+class ProbeCrashTests(TestCase):
+    """7B-08 (e): a real process stop around the saved probe never loses or duplicates a probe or a cycle."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.web = root / "web"
+        shutil.copytree(WEB, self.web)
+        data = json.loads((self.web / "catalog.json").read_text())
+        data["pdf_command"] = [sys.executable, str(Path(__file__).resolve().parents[1] / "support/fake_pdftotext.py"), "{input}"]
+        (self.web / "catalog.json").write_text(json.dumps(data, ensure_ascii=False))
+        (root / "case").mkdir()
+        self.case = case = WebScenario(root / "case")
+        case.env = {"DEEPALPHA_WEB_FIXTURE": str(self.web / "responses.json"), "LOCK_CYCLE": "auto",
+                    "TEST_NOW": T0, "PYTHONPATH": f"{Path(__file__).resolve().parents[1] / 'support/nonet'}:{SRC}"}
+        case.task = case.cli("create", REQUEST, "--repeat", "continuous", "--review-hours", str(HOURS)).stdout.strip()
+        case.directory = case.root / "data/tasks" / case.task
+        case.use_cycle(1)
+        self.responder = Responder(case, web_model(case), "", follow=True)
+        self.drive()
+        page = self.web / "pages/night-trial.html"
+        page.write_text(page.read_text() + "<p>更新</p>")
+        case.env["TEST_NOW"] = "2026-05-01T11:00:00Z"
+        self.queue_before = self.keys()
+
+    def run_cli(self, stop_at=None, probe_stop=None):
+        case = self.case
+        case.env.pop("TEST_PROBE_STOP", None)
+        if probe_stop:
+            case.env["TEST_PROBE_STOP"] = probe_stop
+        return case.cli("run", case.task, "--gleaner-command", FAKE, "--poll-seconds", "0.01", "--max-steps", "3",
+                        "--gleaner-config", str(case.config), "--project-id", "test", "--sources",
+                        str(self.web / "catalog.json"), check=False, stop_at=stop_at)
+
+    def drive(self):
+        for _ in range(80):
+            self.responder()
+            done = self.run_cli()
+            if done.returncode != 2:
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return json.loads(done.stdout)
+        self.fail("The run did not finish.")
+
+    def keys(self):
+        return sorted(json.loads((self.case.root / "queue.json").read_text()))
+
+    def probes(self):
+        folder = self.case.directory / "review/probes"
+        return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+    def finish(self):
+        result = self.drive()
+        cycles = sorted(p.name for p in (self.case.directory / "cycles").iterdir())
+        self.assertEqual((result["status"], result["cycle"], cycles), ("waiting_review", 2, ["1", "2"]))
+        state = json.loads((self.case.directory / "cycles/2/state.json").read_text())
+        root = state["origin"]["root_slice_id"]
+        self.assertEqual(len([k for k in self.keys() if k.endswith(f":2:{root}")]), 1)
+        return root
+
+    def test_7b08_e_a_stop_before_the_probe_is_saved_starts_again_without_duplicates(self):
+        self.assertEqual(self.run_cli(probe_stop="before_save").returncode, 93)
+        self.assertEqual(self.probes(), [])
+        ops = json.loads((self.case.directory / "ops.json").read_text())
+        self.assertEqual((ops["status"], ops["transition"], self.keys()), ("waiting_review", None, self.queue_before))
+        self.finish()
+        self.assertEqual(self.probes(), ["1-1.json"])
+
+    def test_7b08_e_a_stop_after_the_probe_is_saved_takes_the_saved_change_again(self):
+        self.assertEqual(self.run_cli(probe_stop="after_save").returncode, 94)
+        self.assertEqual(self.probes(), ["1-1.json"])
+        self.assertIsNone(json.loads((self.case.directory / "ops.json").read_text())["transition"])
+        self.finish()
+        self.assertEqual(self.probes(), ["1-1.json"])  # the change was not probed away by a second record
+
+    def test_7b08_e_a_stop_after_the_transition_keeps_its_root_and_probe(self):
+        self.assertEqual(self.run_cli(stop_at="ops.transition_saved").returncode, 86)
+        saved = json.loads((self.case.directory / "ops.json").read_text())["transition"]
+        self.assertEqual(saved["probe"]["path"], "review/probes/1-1.json")
+        self.assertEqual(self.finish(), saved["root_slice_id"])
+        self.assertEqual(self.probes(), ["1-1.json"])
+
+    def test_7b08_e_review_without_a_file_probes_and_the_next_run_starts_the_cycle(self):
+        done = self.case.cli("review", self.case.task, check=False)
+        self.assertEqual((done.returncode, json.loads(done.stdout)), (0, {"result": "pending", "cycle": 2, "sha256": None}))
+        self.assertEqual(json.loads(self.case.cli("review", self.case.task).stdout)["result"], "already_pending")
+        self.assertEqual(self.probes(), ["1-1.json"])
+        self.finish()

@@ -202,8 +202,8 @@ def run_continuous(
     if status == "stopped":
         return {"task_id": task_id, "status": "stopped", "cycle": ops["current_cycle"], "reason": ops["reason"], "steps": 0}
     if status == "waiting_review" and ops["transition"] is None:
-        verdict = periodic_review(data_dir, task_id, clock=clock)
-        if verdict["result"] in ("not_due", "no_change"):
+        verdict = periodic_review(data_dir, task_id, clock=clock, fetcher=fetcher)
+        if verdict["result"] in ("not_due", "no_change", "probe_failed"):
             return _waiting(data_dir, task_id, directory, load_ops(directory), clock)
     if status in (None, "ready", "waiting_review"):
         ops = _begin(data_dir, task_id, directory, target, catalog, clock)

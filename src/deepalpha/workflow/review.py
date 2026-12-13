@@ -18,6 +18,7 @@ from ..workspace import (
     task_directory,
 )
 from .handoff import prepare_cycle_inputs
+from .probe import probe_step
 
 DEFAULT_HOURS = 24
 MAX_HOURS = 8760
@@ -84,11 +85,12 @@ def _intake(directory, task, ops, file, clock):
 
 
 def request_review(data_dir: Path, task_id: str, file: Path | str | None = None, *,
-                   clock: Callable[[], datetime] = utc_now) -> dict:
+                   clock: Callable[[], datetime] = utc_now, fetcher=None) -> dict:
     """Take the watched file (or ``file``) now; return {result, cycle, sha256} with unchanged, pending or already_pending.
 
     A refusal raises ReviewError (review_source_invalid, review_source_conflict, review_pending) and changes nothing
-    but a stored immutable copy. The due time never moves here.
+    but a stored immutable copy. The due time never moves here. Without ``file``, an unchanged waiting version 2
+    task also probes its sources once; a change reserves the next cycle (``pending`` without a SHA-256).
     """
     task = _continuous(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
@@ -99,13 +101,18 @@ def request_review(data_dir: Path, task_id: str, file: Path | str | None = None,
         name, ref, changed = _intake(directory, task, ops, file, clock)
         if changed:
             save_ops(directory, ops)
+        elif name == "unchanged" and file is None and (ops["transition"] or {}).get("probe"):
+            return _result("already_pending", ops, None)  # a probe already reserved the next cycle
+        elif name == "unchanged" and file is None and probe_step(directory, ops, clock(), fetcher) == "changed":
+            return _result("pending", ops, None)
         return _result(name, ops, ref)
 
 
-def periodic_review(data_dir: Path, task_id: str, *, clock: Callable[[], datetime] = utc_now) -> dict:
+def periodic_review(data_dir: Path, task_id: str, *, clock: Callable[[], datetime] = utc_now, fetcher=None) -> dict:
     """Run the due check of a waiting task: no file is read before the due time or while a source is pending.
 
-    Returns {result} with not_waiting, not_due, already_pending, pending or no_change (which moves the due time).
+    Returns {result} with not_waiting, not_due, already_pending, pending, no_change or probe_failed (the last two move
+    the due time). A version 2 task without a changed or pending version probes its sources once (7B-4).
     """
     task = _continuous(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
@@ -120,8 +127,11 @@ def periodic_review(data_dir: Path, task_id: str, *, clock: Callable[[], datetim
             return _result("not_due", ops, None)
         name, ref, changed = _intake(directory, task, ops, None, clock)
         if not changed:
-            ops.update(reason="no_change", next_review_at=due_time(format_utc(now), review_hours(task)))
-            name = "no_change"
+            probed = probe_step(directory, ops, now, fetcher)
+            if probed == "changed":
+                return _result("pending", ops, None)
+            name = "probe_failed" if probed == "probe_failed" else "no_change"
+            ops.update(reason=name, next_review_at=due_time(format_utc(now), review_hours(task)))
         save_ops(directory, ops)
         return _result(name, ops, ref)
 
@@ -188,11 +198,12 @@ def open_review_cycle(data_dir: Path, task_id: str, *, target: dict | None = Non
         source = transition["source"]
         prepare_cycle_inputs(data_dir, task_id, transition["cycle"], transition["root_slice_id"],
                              source=source, trigger=transition["trigger"],
-                             provenance=transition.get("provenance"))
+                             provenance=transition.get("provenance"), probe=transition.get("probe"))
         failpoint("ops.cycle_prepared")
         pending = ops["pending_source"]
         ops.update(current_cycle=transition["cycle"], status="active", reason=None, transition=None,
-                   consumed_source=source, pending_source=None if pending and pending["sha256"] == source["sha256"] else pending)
+                   consumed_source=source or ops["consumed_source"],
+                   pending_source=None if pending and source and pending["sha256"] == source["sha256"] else pending)
         if target is not None:
             ops["target"] = target
         save_ops(directory, ops)
