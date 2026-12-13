@@ -152,3 +152,41 @@ class BudgetAndGuardTests(MultiBase):
                     submit_task(self.data, task, config=case.config, project_id="test", command=FAKE, cycle=2,
                                 root_slice_id=root, kind="thought", purpose="single_cycle")
                 self.assertFalse((self.data / "tasks" / task / "cycles/2").exists())
+
+    def stop_between_cycles(self, script):
+        for _ in range(80):
+            result, responder = self.run_it(script, max_steps=1)
+            if self.ops()["status"] == "next_cycle":
+                return
+            responder()
+        self.fail("cycle 1 did not close")
+
+    def refused_before_cycle_two(self, script, **options):
+        keys, ops = self.keys(), self.ops()
+        with self.assertRaises(SubmissionError) as caught:
+            self.run_it(script, **options)
+        self.assertEqual((self.keys(), self.ops(), self.cycles()), (keys, ops, ["1"]))
+        return caught.exception
+
+    def test_7a09_a_config_changed_between_cycles_is_refused(self):
+        script = multi_script([OPEN, []])
+        self.stop_between_cycles(script)
+        original = self.case.config.read_bytes()
+        self.case.config.write_bytes(original + b"\n")
+        self.assertEqual(self.refused_before_cycle_two(script).code, "submission_target_conflict")
+        self.case.config.write_bytes(original)
+        self.assertEqual(self.run_it(script)[0]["reason"], "sufficient")
+
+    def test_7a09_a_version_1_task_never_takes_a_catalog_in_a_later_cycle(self):
+        script = multi_script([OPEN, []])
+        self.stop_between_cycles(script)
+        catalog = Path(__file__).resolve().parents[2] / "docs/fixtures/web/catalog.json"
+        self.refused_before_cycle_two(script, catalog=catalog.read_bytes())
+        self.assertFalse((self.case.directory / "sources").exists())
+
+    def test_7a05_a_finished_task_verifies_its_report_again(self):
+        self.run_it(multi_script([[]]))
+        with (self.case.directory / "cycles/1/report.md").open("ab") as report:
+            report.write(b" ")
+        with self.assertRaises(ValueError):
+            self.run_it(multi_script([[]]))

@@ -1,6 +1,6 @@
 """Run a counted task cycle by cycle: judge each outcome, reserve the next root and open the next cycle.
 
-Public: run_counted. Holds .ops.lock only around state changes (never while waiting); depends on run,
+Public: run_counted. Verifies the saved config, catalog and reports before going on. Holds .ops.lock only around state changes (never while waiting); depends on run,
 handoff and workspace.ops.
 """
 
@@ -14,7 +14,9 @@ from ..gleaner import SubmissionError, submission_target
 from ..workspace import (
     InitialSubmission, load_ops, load_task, lock_ops, new_ops, save_ops, task_directory,
 )
+from .catalog import check_sources
 from .handoff import prepare_cycle_inputs
+from .report import close_cycle
 from .run import RunError, run_cycle_at
 
 MAX_COUNT = 3
@@ -83,6 +85,18 @@ def _target(directory, config, project_id):
         "gleaner_config", "gleaner_config_sha256", "source_root")} | {"project_id": project}
 
 
+def _check_start(directory, target, catalog):
+    """Refuse, before any write, a changed config file or a catalog that differs from the first cycle's."""
+    if target is None:
+        return
+    _, digest, root = submission_target(Path(target["gleaner_config"]))
+    if digest != target["gleaner_config_sha256"] or str(root) != target["source_root"]:
+        raise SubmissionError("The Gleaner config changed since the first cycle.", code="submission_target_conflict")
+    state = _state(directory, 1)
+    if "single_cycle" in state:
+        check_sources(InitialSubmission(directory, cycle=1), state, catalog)
+
+
 def _report_fields(directory, number):
     outcome = _state(directory, number)["outcome"]
     return {"cycle": number, "reason": outcome["reason"], "report": outcome["report"]["path"],
@@ -110,9 +124,12 @@ def run_counted(
     left, total = max_steps, 0
     while True:
         config_, project, target = _target(directory, config, project_id)
+        if (load_ops(directory) or {}).get("status") != "closed":
+            _check_start(directory, target, catalog)
         ops = _enter(data_dir, task_id, directory, target)
         number = ops["current_cycle"]
         if ops["status"] == "closed":
+            close_cycle(data_dir, task_id, number)  # verifies the published report and its records
             return {"task_id": task_id, "status": "closed", "steps": total, **_report_fields(directory, number)}
         root = task_id if number == 1 else _state(directory, number)["origin"]["root_slice_id"]
         shared = catalog if catalog is not None or number == 1 else InitialSubmission(directory, cycle=number).read_catalog()
