@@ -1,5 +1,5 @@
 """Run one single cycle from registration to a closed report with a bounded wait loop.
-Public entry: run_cycle. Callers inject sleep; no lock is held while waiting.
+Public entry: run_cycle. Callers inject sleep (and optionally a Fetcher); no lock is held while waiting.
 """
 
 import math
@@ -11,6 +11,7 @@ from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_task, lock_initial_submission,
     lock_tree, task_directory,
 )
+from .acquire import cycle_fetcher
 from .advance import AdvanceError, advance_tree, show_tree
 from .catalog import check_sources
 from .cycle import cycle_phase
@@ -46,7 +47,8 @@ def _snapshot(state):
     nodes = {k: (n["status"], n["round"], n["attempt"], n["slice_id"])
              for k, n in state.get("nodes", {}).items()}
     slices = {s["slice_id"]: s.get("status") for s in state["slices"]}
-    return nodes, list(state.get("applied_decisions", ())), slices
+    fetches = [(f["fetch_id"], f["status"]) for f in state.get("fetches", ())]
+    return nodes, list(state.get("applied_decisions", ())), slices, fetches
 
 
 def _read(directory):
@@ -117,7 +119,7 @@ def _closed(task_id, report, steps):
 def run_cycle(
     data_dir: Path, task_id: str, *, config: Path | None = None, project_id: str | None = None,
     command: str = "gleaner", max_steps: int = 120, poll_seconds: float = 5.0, sleep=time.sleep,
-    catalog: bytes | None = None,
+    catalog: bytes | None = None, fetcher=None,
 ) -> dict:
     """Register, advance, wait and close a single cycle; return a closed or step_limit result."""
     if not isinstance(max_steps, int) or max_steps < 1:
@@ -142,11 +144,12 @@ def run_cycle(
         show_tree(data_dir, task_id)  # open the tree so its creation is not counted as progress
         state = _read(directory)
 
+    fetcher = fetcher or cycle_fetcher(directory, state)  # one Fetcher for every step
     before = _snapshot(state)
     errors = []
     for steps in range(1, max_steps + 1):
         try:
-            advance_tree(data_dir, task_id, command=command)
+            advance_tree(data_dir, task_id, command=command, fetcher=fetcher)
             errors = []
         except AdvanceError as exc:
             if not exc.transient:

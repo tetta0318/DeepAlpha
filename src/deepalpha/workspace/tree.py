@@ -14,7 +14,7 @@ from tempfile import NamedTemporaryFile
 
 from .report import ResultConflict, write_once
 
-_KIND = {"research": "調査", "thought": "思考"}
+_KIND = {"research": "調査", "thought": "思考", "acquire": "取得"}
 _SECTIONS = ("結論", "停止理由", "未確認点")
 
 
@@ -120,7 +120,8 @@ def write_result(directory: Path, node: dict, facts: dict | None = None) -> str:
 
     An identical existing file is accepted; a different one raises ResultConflict.
     """
-    data = render_result(node, facts).encode("utf-8")
+    # An acquire node's result is the text rendered by research; it is written as given.
+    data = (facts if node["kind"] == "acquire" else render_result(node, facts)).encode("utf-8")
     path = directory / node["result_path"]
     return write_once(path, data)
 
@@ -161,6 +162,13 @@ def _status(node: dict) -> str:
     return node["status"]
 
 
+def _acquire(node: dict) -> tuple[str, str]:
+    """Return the index label 取得：<問い>（<状態>） and the request note (URL or 検索「語」)."""
+    request = node["request"]
+    note = request["url"] if request["type"] == "page" else f"検索「{request['query']}」"
+    return f"取得：{_line(node['question'])}（{node['status']}）", note
+
+
 def _group(node):
     group = node["digest_of"]
     return f"第{group['level']}段 {group['index']}/{group['count']}"
@@ -186,7 +194,11 @@ def _summary(directory: Path, state: dict, node: dict) -> str:
     for child_id in children:
         child = nodes[child_id]
         shown = f"{_KIND[child['kind']]}: {_line(child['question'])} ({_status(child)})"
-        lines.append("- " + (_link(base, child["result_path"], shown) if child["result_path"] else shown))
+        note = ""
+        if child["kind"] == "acquire":
+            shown, note = _acquire(child)
+            note = f" {note}"
+        lines.append("- " + (_link(base, child["result_path"], shown) if child["result_path"] else shown) + note)
     if not children:
         lines.append("- なし")
     if not digest:
@@ -221,6 +233,11 @@ def _outline(state: dict, node_id: str, depth: int, lines: list[str]) -> None:
     label = f"{_KIND[node['kind']]}: {_line(node['question'])}"
     if "digest_of" in node:
         label = f"中間まとめ（{_group(node)}、{len(node['digest_of']['members'])}件）"
+    if node["kind"] == "acquire":
+        label, note = _acquire(node)
+        text = (_link(base, target, label) if target else label) + f" {note}"
+        lines.append(f"{'  ' * depth}- {text}")
+        return
     text = _link(base, target, label) if target else label
     depends = "、".join(_line(state["nodes"][d]["question"]) for d in node["depends_on"])
     lines.append(f"{'  ' * depth}- {text} [{_status(node)}]" + (f" 依存: {depends}" if depends else ""))

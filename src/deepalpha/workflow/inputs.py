@@ -1,5 +1,5 @@
 """Assemble the ordered inputs of a slice and hash them. Entries: slice_inputs, resume_items,
-input_sha256, slice_path. Pure functions on state records; must not import tree or digest.
+input_sha256, slice_path, fetch_path. Pure functions on state records; must not import tree or digest.
 """
 
 from copy import deepcopy
@@ -10,6 +10,11 @@ import json
 def slice_path(state, slice_id, name):
     """Return the task-relative path of a slice file such as brief, decision or result."""
     return f"cycles/{state['cycle']}/slices/{slice_id}/{name}.md"
+
+
+def fetch_path(state, fetch_id, name):
+    """Return the task-relative path of a fetch file such as result.md."""
+    return f"cycles/{state['cycle']}/fetches/{fetch_id}/{name}"
 
 
 def _input(path, role, label=None):

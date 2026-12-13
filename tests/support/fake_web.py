@@ -1,6 +1,7 @@
 """Fakes for fetcher tests: network guard, scripted transport, fake clock, host store, manifests."""
 
 import json
+from pathlib import Path
 import socket
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -102,3 +103,28 @@ def manifest(directory, responses, start="2026-01-01T00:00:00Z"):
     path = directory / "web.json"
     path.write_text(json.dumps({"fixture_version": 1, "start": start, "responses": responses}))
     return path
+
+
+def fixture_web(directory, pages):
+    """Write (or rewrite) web.json for ``{url: html text | HTTP status int | ("error", code)}``.
+
+    Every host answers robots.txt with 404 (no rules). Returns the manifest path.
+    """
+    responses = {}
+    for url, value in pages.items():
+        host = url.split("/")[2]
+        responses[f"https://{host}/robots.txt"] = {"status": 404, "headers": {}, "body_text": "", "error": None}
+        if isinstance(value, tuple):
+            responses[url] = {"status": 0, "headers": {}, "body_text": "", "error": value[1]}
+        elif isinstance(value, int):
+            responses[url] = {"status": value, "headers": {"Content-Type": "text/html"}, "body_text": "", "error": None}
+        else:
+            responses[url] = {"status": 200, "headers": {"Content-Type": "text/html; charset=utf-8"},
+                              "body_text": value, "error": None}
+    return manifest(Path(directory), responses)
+
+
+def web_calls(directory):
+    """Return the URLs requested through the fixture transport, in order."""
+    path = Path(directory) / "web-calls.jsonl"
+    return [json.loads(line)["url"] for line in path.read_text().splitlines()] if path.exists() else []

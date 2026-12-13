@@ -3,6 +3,7 @@ Initialize a submitted root, apply collections and decisions, then prepare execu
 """
 
 from copy import deepcopy
+import json
 import re
 from uuid import UUID
 
@@ -66,6 +67,8 @@ def executable(state, node_id):
     """Return whether all prerequisites to prepare a first, retry or resumed slice hold."""
     nodes = state["nodes"]
     node = nodes[node_id]
+    if node["kind"] == "acquire":
+        return False  # acquire nodes run in workflow/acquire.py, never as slices
     if node["status"] == "waiting_children":
         return all(nodes[c]["status"] in TERMINAL for c in [*node["children"], *node.get("digests", [])])
     if node["status"] != "pending":
@@ -84,7 +87,7 @@ def _dependencies(state, parent, inputs):
     results = {n["result_path"]: n for n in state["nodes"].values() if n["result_path"]}
     dependencies = []
     for path in inputs:
-        if re.fullmatch(r"cycles/[^/]+/slices/[^/]+/result\.md", path):
+        if re.fullmatch(r"cycles/[^/]+/(slices|fetches)/[^/]+/result\.md", path):
             target = results.get(path)
             if not target or target["status"] != "answered" or target["node_id"] in ancestors:
                 return None
@@ -93,6 +96,8 @@ def _dependencies(state, parent, inputs):
 
 
 def _signature(child):
+    if child["kind"] == "acquire":
+        return child["kind"], child["question"].strip(), json.dumps(child["request"], sort_keys=True, ensure_ascii=False)
     return child["kind"], child["question"].strip(), tuple(child["inputs"])
 
 
@@ -113,6 +118,8 @@ def _spawn(state, parent, plan):
                      parent["node_id"], plan["slice_id"], parent["round"])
         node.update(depends_on=deps, expected_output=child["expected_output"],
                     completion_criteria=child["completion_criteria"])
+        if child["kind"] == "acquire":
+            node.update(slice_id=None, round=None, request=deepcopy(child["request"]), fetch_id=child_id)
         additions[child_id] = node
     answered = {_signature(nodes[c]) for c in parent["children"] if nodes[c]["status"] == "answered"}
     if parent["round"] > 1 and all(_signature(n) in answered for n in additions.values()):
