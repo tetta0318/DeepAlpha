@@ -218,3 +218,4 @@ class StopTests(Fleet):
         child = case.node("背景0")["slice_id"]
         record = stop_task(self.data, task)
         self.assertEqual(([u["slice_id"] for u in record["unknown"]], record["prepared"]), ([child], []))
+        self.assertIn("運用状態: 第1周 stopped", (self.directory(task) / "context.md").read_text())

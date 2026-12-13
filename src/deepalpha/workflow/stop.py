@@ -96,13 +96,11 @@ def stop_task(data_dir, task_id: str, *, clock: Callable[[], datetime] = utc_now
                     "cycle": number, "previous_status": None if ops is None else ops["status"],
                     "report": _latest_report(directory, ops), **_inventory(directory, number)})
             failpoint("stop.recorded")
-        managed = ops is not None
         ops = ops or new_ops(record["cycle"], "stopped")
         if ops["status"] != "stopped" or ops["reason"] != "user_stopped":
             ops.update(status="stopped", reason="user_stopped")
             save_ops(directory, ops)
-        if managed:
-            refresh_context(directory)
+        refresh_context(directory)
         sync_events(directory, task_id)
         return record
 
