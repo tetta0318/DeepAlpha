@@ -123,7 +123,7 @@ def render_report(task, decision, evidence, decision_path, acquired=None, cycle=
     if material:
         lines.extend(["", "## 今周の不変コピーと由来", "", "- 不変コピー: " + _link(material.get("name") or material["path"], material["path"], cycle)
                       + f" — SHA-256 {material['sha256']}",
-                      f"- 由来: {_ORIGINS.get(material.get('kind'), '不明')}（元の名前 {material.get('name') or '不明'}）",
+                      f"- 由来: {_ORIGINS.get(material.get('kind'), '不明')}（元の名前 {_flat(material.get('name') or '不明')}）",
                       f"- 受領時刻: {material.get('received_at') or '不明'}"])
     lines.extend(["", "## 記録", "", "- " + _link(task["request"].splitlines()[0][:120], decision_path, cycle),
                   "- [tree.md](tree.md)", ""])
