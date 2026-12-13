@@ -10,7 +10,8 @@ from ..gleaner import (
 )
 from ..research import render_brief, root_research_spec, thought_goal
 from ..workspace import (
-    InvalidTaskRecord, is_stopped, load_task, lock_initial_submission, open_cycle_state, task_directory,
+    InvalidTaskRecord, is_stopped, load_task, lock_initial_submission, mark_attempt, open_cycle_state,
+    task_directory,
 )
 from .catalog import load_catalog
 from .cycle import require_prepared, reserve_purpose, thought_root_spec
@@ -117,6 +118,8 @@ def submit_task(
                     **({"kind": kind} if kind == "thought" else {})}
         if is_stopped(workspace.directory):  # checked again under the cycle lock, right before the call
             raise SubmissionError("The task is stopped.", code="task_stopped")
+        if purpose == "single_cycle":
+            mark_attempt(workspace.directory, cycle, record["idempotency_key"])
         gleaner_task_id, duplicate = register_submission(record, command)
         failpoint("submit.enqueued")
         workspace.save({**record, "gleaner_task_id": gleaner_task_id}, metrics)

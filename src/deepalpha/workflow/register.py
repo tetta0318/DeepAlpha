@@ -6,7 +6,7 @@ every registration is preceded by a stop check. Depends on submit (the replayed 
 
 from ..failpoint import failpoint
 from ..gleaner import GleanerError
-from ..workspace import InitialSubmission, is_stopped, save_state
+from ..workspace import InitialSubmission, is_stopped, mark_attempt, save_state
 from . import tree
 from .submit import register_submission
 
@@ -47,6 +47,8 @@ def register_prepared(directory, state, command, *, key=None, limit=None):
         sid = entry["slice_id"]
         workspace = InitialSubmission(directory, sid, state["cycle"])
         record = workspace.load()
+        if "single_cycle" in state:
+            mark_attempt(directory, state["cycle"], entry["idempotency_key"])
         try:
             external_id, _ = register_submission(record, command)
             failpoint("advance.enqueued")

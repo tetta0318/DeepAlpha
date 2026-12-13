@@ -82,3 +82,25 @@ class DispatchTests(Fleet):
                                    old: "unsupported_task_format"})
         self.assertEqual({e["task_id"]: e["reason"] for e in result["errors"]}, {bare: "source_material_required"})
         self.assertEqual([o["task_id"] for o in result["opportunities"]], [self.first])
+
+    def test_7c04_a_task_damaged_after_its_reservation_does_not_block_the_others(self):
+        from unittest.mock import patch
+        from deepalpha.workflow import dispatch as entry
+        module = sys.modules[entry.__module__]
+        high = self.create("high")
+
+        class Cut(Exception):
+            pass
+
+        def cut(point):
+            if point == "dispatch.reserved":
+                raise Cut
+
+        with patch.object(module, "failpoint", cut), self.assertRaises(Cut):
+            self.dispatch()
+        self.assertEqual(self.dispatch_record()["reservation"]["task_id"], high)
+        (self.directory(high) / "cycles/1/submission.json").write_text("{")
+        result = self.dispatch()
+        self.assertEqual([o["task_id"] for o in result["opportunities"]], [self.first])
+        self.assertEqual([(e["task_id"], e["reason"]) for e in result["errors"]], [(high, "invalid_task_record")])
+        self.assertIsNone(self.dispatch_record()["reservation"])

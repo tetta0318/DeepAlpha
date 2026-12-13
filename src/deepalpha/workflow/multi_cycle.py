@@ -71,6 +71,7 @@ def _settle(directory, number, hours=None):
     A continuous task (``hours``) also schedules its next review at the closing time plus ``hours``.
     """
     with lock_ops(directory):
+        _refuse_stopped(directory)
         ops = load_ops(directory)
         if ops["last_closed_cycle"] is not None and ops["last_closed_cycle"] >= number:
             return ops
@@ -81,6 +82,15 @@ def _settle(directory, number, hours=None):
         save_ops(directory, ops)
         failpoint("ops.closed")
         return ops
+
+
+def _fail(directory, exc):
+    """Record the terminal failure of the tree; a stop that came first stays in force."""
+    with lock_ops(directory):
+        _refuse_stopped(directory)
+        ops = load_ops(directory)
+        ops.update(status="failed", reason=str(exc))
+        save_ops(directory, ops)
 
 
 def _target(directory, config, project_id):
@@ -150,10 +160,7 @@ def run_counted(
                                   max_steps=left, poll_seconds=poll_seconds, sleep=sleep, catalog=shared, fetcher=fetcher,
                                   register=register)
         except RunError as exc:
-            with lock_ops(directory):
-                ops = load_ops(directory)
-                ops.update(status="failed", reason=str(exc))
-                save_ops(directory, ops)
+            _fail(directory, exc)
             raise
         total += result["steps"]
         left -= result["steps"]
@@ -226,10 +233,7 @@ def run_continuous(
                               max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep, catalog=shared,
                               fetcher=fetcher, clock=clock, register=register)
     except RunError as exc:
-        with lock_ops(directory):
-            ops = load_ops(directory)
-            ops.update(status="failed", reason=str(exc))
-            save_ops(directory, ops)
+        _fail(directory, exc)
         raise
     if result["status"] != "closed":
         return {**result, "cycle": number, "reason": None}

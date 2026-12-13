@@ -7,11 +7,11 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
-from deepalpha.gleaner import SubmissionError
+from deepalpha.gleaner import GleanerError, SubmissionError
 from deepalpha.workflow import (
     advance_tree, collect_task, drain_task, request_review, run_continuous, run_cycle, run_task, stop_task, submit_task,
 )
-from deepalpha.workflow import register
+from deepalpha.workflow import multi_cycle, register, run as run_module
 from deepalpha.workspace import ReviewError, publish_stop
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -163,3 +163,58 @@ class StopTests(Fleet):
             stop_task(self.data, old)  # a 1A record gets no invented cycle
         self.assertEqual(caught.exception.code, "unsupported_task_format")
         self.assertFalse((self.directory(old) / "ops.json").exists())
+
+    def _run(self, task, **options):
+        return run_task(self.data, task, config=self.case.config, project_id="test", command=FAKE,
+                        poll_seconds=0.01, sleep=Responder(self.at(task), script, "対象は中央館。"), **options)
+
+    def test_7c05_a_stop_between_the_last_decision_and_the_closing_makes_no_report(self):
+        task, real = self.create(), run_module.close_cycle
+
+        def stop_first(*args, **kwargs):
+            stop_task(self.data, task)
+            return real(*args, **kwargs)
+
+        with patch.object(run_module, "close_cycle", stop_first):
+            result = self._run(task)
+        self.assertEqual((result["status"], result["reason"]), ("stopped", "user_stopped"))
+        self.assertFalse((self.directory(task) / "cycles/1/report.md").exists())
+        self.assertEqual(self.read(task, "ops.json")["status"], "stopped")
+
+    def test_7c06_a_counted_cycle_closed_before_its_task_moved_keeps_its_report(self):
+        for repeat, status in (("2", "closed"), ("continuous", "stopped")):
+            with self.subTest(repeat=repeat):
+                task, real, got = self.create(repeat=repeat), multi_cycle._settle, []
+
+                def stop_first(*args, **kwargs):
+                    got.append(stop_task(self.data, task))
+                    return real(*args, **kwargs)
+
+                with patch.object(multi_cycle, "_settle", stop_first):
+                    result = self._run(task)
+                ops = self.read(task, "ops.json")
+                report = self.directory(task) / "cycles/1/report.md"
+                digest = hashlib.sha256(report.read_bytes()).hexdigest()
+                self.assertEqual(ops["last_closed_cycle"], 1)
+                if ops["status"] == "closed":  # the outcome was final: the stop found a closed task
+                    self.assertEqual((got[0]["status"], got[0]["report_sha256"], result["status"]), ("closed", digest, "closed"))
+                else:
+                    self.assertEqual((ops["status"], got[0]["report"]["sha256"], result["status"]), ("stopped", digest, "stopped"))
+                self.assertFalse((self.directory(task) / "cycles/2").exists())
+
+    def test_7c06_an_answer_lost_by_run_or_advance_is_unknown_too(self):
+        self.faults({"command": "enqueue", "kind": "lost_response", "slice": self.first, "times": 1})
+        with self.assertRaises(GleanerError):
+            self.register(self.first)
+        record = stop_task(self.data, self.first)
+        self.assertEqual(([u["key"] for u in record["unknown"]], record["prepared"]), (self.keys(self.first), []))
+        task = self.create()
+        case = self.at(task)
+        self.register(task)
+        case.complete(task, "spawn", [("thought", "背景0", 1)])
+        lost = GleanerError("lost", code="command_failed", transient=True)
+        with patch.object(register, "register_submission", side_effect=lost), self.assertRaises(GleanerError):
+            advance_tree(self.data, task, command=FAKE)
+        child = case.node("背景0")["slice_id"]
+        record = stop_task(self.data, task)
+        self.assertEqual(([u["slice_id"] for u in record["unknown"]], record["prepared"]), ([child], []))

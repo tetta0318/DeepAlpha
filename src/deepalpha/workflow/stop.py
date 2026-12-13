@@ -78,6 +78,11 @@ def stop_task(data_dir, task_id: str, *, clock: Callable[[], datetime] = utc_now
         if record is None:
             number = 1 if ops is None else ops["current_cycle"]
             state = InitialSubmission(directory, cycle=number).cycle_state()
+            if ops is not None and "outcome" in state and (ops["last_closed_cycle"] or 0) < number:
+                # the cycle closed but the run had not moved the task yet: its report counts
+                ops.update(status=state["outcome"]["task_status"], reason=state["outcome"]["reason"],
+                           last_closed_cycle=number)
+                save_ops(directory, ops)
             if (ops or {}).get("status") == "closed" or (
                     ops is None and state.get("single_cycle", {}).get("status") == "closed"):
                 last = number if ops is None else ops["last_closed_cycle"]

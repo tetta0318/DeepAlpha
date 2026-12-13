@@ -12,7 +12,7 @@ from ..failpoint import failpoint
 from ..gleaner import GleanerError, SubmissionError, submission_target
 from ..workspace import (
     InitialSubmission, is_stopped, load_dispatch, load_ops, load_state, load_task, lock_dispatch, lock_ops,
-    lock_tree, mark_attempt, regenerate_index, release, reserve, settle, task_directory,
+    lock_tree, regenerate_index, release, reserve, settle, task_directory,
 )
 from .allocation import choose
 from .kinds import unsupported_reason
@@ -140,7 +140,6 @@ def _spend(data_dir, held, command) -> dict:
                 return {"error": _entry(task_id, cycle, "reservation_unmatched", "The reserved key is not in the task.")}
             external = found["gleaner_task_id"]
             if external is None:
-                mark_attempt(directory, cycle, key)
                 external = _register_key(data_dir, task_id, directory, found, held, command)
     except SubmissionError as exc:
         if exc.code == "task_stopped":
@@ -153,6 +152,10 @@ def _spend(data_dir, held, command) -> dict:
         settle(data_dir)
         failpoint("dispatch.settled")
         return {"error": _entry(task_id, cycle, exc.code, str(exc), exc.transient)}
+    except (OSError, ValueError) as exc:  # a record damaged after the reservation must not block the other tasks
+        settle(data_dir)
+        failpoint("dispatch.settled")
+        return {"error": _entry(task_id, cycle, "invalid_task_record", str(exc))}
     settle(data_dir)
     failpoint("dispatch.settled")
     return {"opportunity": {"task_id": task_id, "cycle": cycle, "key": key, "slice_id": found["slice_id"],
