@@ -49,6 +49,12 @@ DeepAlpha/
 | failpoint.py | 環境変数 `DEEPALPHA_STOP_AT`（`<名前>` または `<名前>#<k>`）で選んだ名前付き停止点の k 回目の `failpoint(name)` が `os._exit(86)` する。公開は `POINTS`・`validate()`・`failpoint(name)`（パッケージの `__init__` からは出さない）。`cli.main` が引数の解析の直後に `validate()` を呼び、不正な指定は何も保存せず終了1。 | 標準ライブラリのみ（葉）。CLI は設定の検証、workflow と workspace（`InitialSubmission.save` の二段の保存の間）は停止点の呼出しに使う | 停止点を足す・動かすならここと各呼出し位置。`docs/recovery_scale_v01.md` の停止点の表と同じ順 |
 | workflow/report.py | `close_cycle(data_dir, task_id)` がサイクルロック内で確定した根の判断を照合し、根拠ごとに到達した添付を集める。報告の保存後に状態を閉じ、目次を再生成し、`{path, sha256, kind}` を返す | workflow/cycle.py、research、workspace | 終端の検査、確定と再開 |
 | research/sources.py | `parse_catalog`・`normalize_url`・`match_source`・`is_search_endpoint`・`resolve_request`。違反は `CatalogError`・`SourceRequestError` | 標準ライブラリのみ | 情報源一覧、URL の許可、取得要求の解決 |
+| acquire/transport.py | `Transport`・`TransportResponse`・`TransportError`・`HttpsTransport(resolver, connector, tls)`。検査した最初のアドレスだけへ接続し、解決・読み取りを `deadline` で打ち切る | 標準ライブラリ、`deepalpha.research` | 通信の安全（SSRF・DNS 再束縛・遅い応答・本文の上限）を変えるならここ |
+| acquire/robots.py | `parse_rules`・`allows`。RFC 9309 の最長一致と Crawl-delay | 標準ライブラリのみ | robots.txt の解釈を変えるならここ |
+| acquire/fetch.py | `Fetcher.fetch`・`check_url`・`Clock`・`HostStore`・`TRANSIENT_CODES`。各ホップの検査、間隔、理由コード | acquire 内、`deepalpha.research` | 取得手順・理由コードを変えるならここ |
+| acquire/extract.py | gzip の上限付き展開、HTML・テキスト・JSON・PDF（外部コマンド、環境は PATH と LANG のみ）の抽出 | 標準ライブラリのみ | 抽出の形式を変えるならここ |
+| acquire/fixture.py | `FixtureTransport`・`VirtualClock`。応答表から返す偽と、プロセスをまたぐ仮想時計 | 標準ライブラリ | CLI 試験用の固定ウェブ資料を変えるならここ |
+| tests/support/fake_web.py | `forbid_network()`（実通信を失敗させる）、`FakeTransport`・`FakeClock`・`MemoryHosts`・`manifest` | acquire | 取得の試験の偽物を変えるならここ |
 | research/report.py | `render_report(task, decision, evidence, decision_path)` が根の回答・解決済みの参照から決定的な Markdown を作る | 標準ライブラリのみ | 報告の見出し・相対リンク・限定報告 |
 | workspace/report.py | `write_report(directory, text, *, verify_only=False)` が報告を一度だけ公開して SHA-256 を返す。内容の相違は `ResultConflict`。木の結果と原子的な公開処理を共有する | 標準ライブラリのみ | 報告の保存と照合 |
 | workflow/submit.py・collect.py | `prepare_submission` が指示・資料・入力サイズとハッシュを確定し、`register_submission` が保存した提出を照合する。`collect_slice(..., status=None)` がスライスごとの回収を行い（一括照会の結果を受け取れる）、思考の受理・拒否は thought.py が記録する | workspace、research、gleaner | 根と子の提出、試行間での入力の再利用、Gleaner 成果の取り込み |
