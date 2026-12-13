@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import FAKE, Scenario
+from support import FAKE, Scenario, put
 from support.auto import Responder, script
 
 
@@ -62,3 +62,43 @@ class RunCliTests(TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("failed", done.stderr)
         self.assertFalse((self.case.cycle / "report.md").exists())
+
+    def test_attention_lines(self):  # 5A-14
+        root = self.case.task
+        attempt = {"ordinal": 1, "attempt_id": "att-1", "phase": "settling",
+                   "settlement_state": "unsettled", "recovery_reason": "ambiguous_zero_delta"}
+        put(self.case.root / "status" / root, {
+            "state": "active", "checkpoint_revision": 0, "reason": None, "block": None,
+            "retry_at": None, "cancel_requested": False, "attempts": [{"ordinal": 0}, attempt]})
+        put(self.case.root / "scheduler.json", {
+            "now": "N", "reasons": ["settlement_pending"], "categories": ["unresolved_attempt"],
+            "outstanding_settlement": [
+                {"attempt_id": "att-1", "phase": "settling", "settlement_state": "unsettled",
+                 "recovery_reason": "ambiguous_zero_delta"},
+                {"attempt_id": "other", "phase": "settling", "settlement_state": "unsettled",
+                 "recovery_reason": "ambiguous_zero_delta"}]})
+        done = self.run_cli("--max-steps", "2", first=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual([(a["category"], a.get("attempt_id"), a.get("slice_id", "-")) for a in result["attention"]],
+                         [("unresolved_attempt", None, "-"), ("unresolved_attempt", "att-1", root),
+                          ("unresolved_attempt", "other", None), ("blocked_slice", None, root)])
+        self.assertEqual(result["attention"][1]["recovery_reason"], "ambiguous_zero_delta")
+        self.assertEqual(result["gleaner"]["categories"], ["unresolved_attempt"])
+        self.assertEqual(len(result["gleaner"]["outstanding_settlement"]), 2)
+        self.assertEqual(result["waiting"][0]["attempt"]["attempt_id"], "att-1")
+        lines = [line for line in done.stderr.splitlines() if line.startswith("Attention:")]
+        self.assertEqual(len(lines), 4)
+        self.assertIn("(attempt att-1, slice " + root + ")", lines[1])
+        self.assertTrue((self.case.cycle / "gleaner_status.json").is_file())
+        context = (self.case.directory / "context.md").read_text()
+        self.assertNotIn("ambiguous_zero_delta", context)
+
+    def test_old_shaped_status_is_not_an_error(self):  # 5A-14
+        done = self.run_cli("--max-steps", "2", first=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual((result["attention"], result["errors"]), ([], []))
+        self.assertIsNone(result["gleaner"]["categories"])
+        self.assertIsNone(result["waiting"][0]["attempt"])
+        self.assertNotIn("Attention:", done.stderr)

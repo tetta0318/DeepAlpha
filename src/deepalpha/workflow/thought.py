@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from ..failpoint import failpoint
 from ..research import DecisionError, parse_decision, plan_next, render_decision_record
 from ..workspace import InitialSubmission, InvalidTaskRecord
 
@@ -38,7 +39,9 @@ def collect_decision(
         if workspace.slice_file(slice_id, "decision.json").exists():
             raise InvalidTaskRecord("Thought decision differs from the accepted record.") from exc
         workspace.write_slice_file(slice_id, "rejection.json", {**error, "artifact": artifact}, immutable=True)
+        failpoint("thought.rejection_saved")
         workspace.save_collection({**collection, "status": "rejected", "decision_error": error})
+        failpoint("collect.committed")
         raise
 
     if workspace.slice_file(slice_id, "rejection.json").exists():
@@ -59,9 +62,11 @@ def collect_decision(
     workspace.write_slice_file(slice_id, "decision.json", decision_record, immutable=True)
     # next.json precedes decision.md so child IDs are fixed before any record shows them.
     workspace.write_slice_file(slice_id, "next.json", plan, immutable=True)
+    failpoint("thought.next_saved")
     workspace.write_slice_file(
         slice_id, "decision.md", render_decision_record(spec, decision, plan), immutable=True,
     )
+    failpoint("thought.record_saved")
     directory = next_path.parent.relative_to(workspace.directory.resolve())
     collection.update(
         summary=result["fields"]["summary"],
@@ -76,4 +81,5 @@ def collect_decision(
         },
     )
     workspace.save_collection(collection)
+    failpoint("collect.committed")
     return collection

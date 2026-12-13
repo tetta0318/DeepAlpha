@@ -35,11 +35,16 @@ class Scenario:
         self.directory = root / "data/tasks" / self.task
         self.cycle = self.directory / "cycles/1"
 
-    def cli(self, *args, check=True, stop="", ids=()):
+    def cli(self, *args, check=True, stop="", ids=(), stop_at=None):
+        env = {**os.environ, "PYTHONPATH": str(HERE.parents[1] / "src"),
+               "LOCK_TASK": getattr(self, "task", ""), "STOP_AFTER": stop, "TEST_IDS": json.dumps(ids)}
+        if stop_at is None:
+            env.pop("DEEPALPHA_STOP_AT", None)
+        else:
+            env["DEEPALPHA_STOP_AT"] = stop_at
         return subprocess.run(
             [sys.executable, str(HERE / "run_cli.py"), "--data-dir", str(self.root / "data"), *args],
-            env={**os.environ, "PYTHONPATH": str(HERE.parents[1] / "src"),
-                 "LOCK_TASK": getattr(self, "task", ""), "STOP_AFTER": stop, "TEST_IDS": json.dumps(ids)},
+            env=env,
             capture_output=True, text=True, check=check, stdin=subprocess.DEVNULL,
         )
 

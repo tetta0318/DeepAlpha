@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from ..failpoint import failpoint
 from ..research import render_decision_record, render_report
 from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_state, load_task, lock_tree, regenerate_index,
@@ -74,6 +75,7 @@ def close_cycle(data_dir: Path, task_id: str) -> dict:
         text = render_report(task, decision, rows, decision_path)
         closed = cycle["status"] == "closed"
         digest = write_report(directory, text, verify_only=closed)
+        failpoint("report.written")
         report = {"path": "cycles/1/report.md", "sha256": digest,
                   "kind": "answered" if status == "answered" else "limited"}
         if closed:
@@ -82,5 +84,6 @@ def close_cycle(data_dir: Path, task_id: str) -> dict:
         else:
             cycle.update(status="closed", report=report)
             save_state(directory, state)
+            failpoint("report.closed")
         regenerate_index(directory, state)
         return report

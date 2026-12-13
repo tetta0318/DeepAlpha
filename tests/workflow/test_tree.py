@@ -200,3 +200,20 @@ class TreeTests(TestCase):
         self.assertNotEqual(digest, tree.input_sha256(inputs[::-1], digests))
         self.assertNotEqual(digest, tree.input_sha256(inputs, {**digests, SOURCE: "a" * 64}))
         self.assertNotEqual(digest, tree.input_sha256([inputs[0], {**inputs[1], "role": "material"}], digests))
+
+
+class DigestRecordTests(TestCase):
+    def test_executable_includes_digests_and_stall(self):  # 5B-02
+        state = decide(initial(), ROOT, "spawn", children=[child(3)])
+        state = start(state, uid(3))
+        state = tree.collect_node(state, collection(uid(3)))
+        self.assertTrue(tree.executable(state, ROOT))
+        state["nodes"][ROOT]["digests"] = [uid(9)]
+        state["nodes"][uid(9)] = tree.new_node(uid(9), "thought", "D?", [], ["c"], ROOT, ROOT, 1)
+        state["nodes"][uid(9)].update(digest_of=ROOT, level=1, index=1, count=1, members=[uid(3)])
+        self.assertFalse(tree.executable(state, ROOT))
+        self.assertEqual(tree.resume_items(state, ROOT), [uid(9)])
+        stalled = tree.stall(state, ROOT, "input_limit")
+        self.assertEqual((stalled["tree"]["status"], stalled["nodes"][ROOT]["reason"]), ("stalled", "input_limit"))
+        self.assertEqual(state["nodes"][ROOT]["status"], "waiting_children")
+        self.assertEqual(tree.INPUT_LIMIT, 50)
