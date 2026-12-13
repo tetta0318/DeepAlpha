@@ -3,9 +3,10 @@
 from pathlib import Path
 
 from ..failpoint import failpoint
+from ..gleaner import SubmissionError
 from ..research import render_decision_record, render_report
 from ..workspace import (
-    InitialSubmission, InvalidTaskRecord, load_state, load_task, lock_tree, regenerate_index,
+    InitialSubmission, InvalidTaskRecord, is_stopped, load_state, load_task, lock_tree, regenerate_index,
     save_state, task_directory, write_report,
 )
 from .changes import publish_changes
@@ -70,6 +71,8 @@ def close_cycle(data_dir: Path, task_id: str, cycle: int = 1, clock=None) -> dic
         cycle = state.get("single_cycle", {})
         if cycle.get("version") not in (1, 2) or cycle.get("status") not in {"active", "closed"}:
             raise InvalidTaskRecord("Expected a reserved single cycle.")
+        if cycle["status"] != "closed" and is_stopped(directory):  # a stop makes no report, not even a late one
+            raise SubmissionError("The task is stopped.", code="task_stopped")
         tree = state["tree"]
         root = state["nodes"][tree["root_node_id"]]
         status = tree["status"]

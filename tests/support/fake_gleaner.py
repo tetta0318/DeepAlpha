@@ -91,7 +91,8 @@ def run(root, command):
         return {"duplicate": duplicate, "task_id": key.split(":")[-1].replace("-", ""),
                 "project_id": request["project_id"], "workload": "document-synthesis v1"}
     assert command == "status"
-    assert_locked(root, os.environ["LOCK_TASK"], os.environ.get("LOCK_CYCLE", "1"))
+    if os.environ["LOCK_TASK"] != "*":  # "*": a dispatch call that queries several tasks
+        assert_locked(root, os.environ["LOCK_TASK"], os.environ.get("LOCK_CYCLE", "1"))
     if take_fault(root, "status") == "fail":
         log(root, command="status", result="failed")
         raise Exit(1)

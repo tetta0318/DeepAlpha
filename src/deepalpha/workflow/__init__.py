@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..gleaner import GleanerError, SubmissionError
-from ..workspace import InvalidTaskId, InvalidTaskRecord, load_ops, load_task, save_task, task_directory
+from ..workspace import ReviewError, InvalidTaskId, InvalidTaskRecord, load_ops, load_task, save_task, task_directory
 
 from . import tree
 from .cycle import cycle_phase, evidence_reachable
@@ -18,9 +18,12 @@ from .review import open_review_cycle, periodic_review, request_review
 from .multi_cycle import run_continuous, run_counted
 from .run import RunError, run_cycle, run_cycle_at
 from .sources_check import check_catalog
+from .dispatch import dispatch
+from .stop import STOPPED, drain_task, stop_task, stopped_result
 from .submit import submit_task
 
 __all__ = [
+    "dispatch", "stop_task", "drain_task",
     "AdvanceError", "request_review", "periodic_review", "open_review_cycle",     "RunError", "verify_fetch", "check_catalog", "run_cycle", "run_cycle_at", "run_counted", "run_continuous", "run_task", "close_cycle", "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
     "InvalidTaskRecord", "GleanerError", "SubmissionError", "collect_task", "create_task", "show_task", "submit_task",
 ]
@@ -101,11 +104,21 @@ def run_task(data_dir: Path, task_id: str, *, clock=None, **options) -> dict:
     ``clock`` (a callable returning an aware datetime) is used by a continuous task only.
     """
     mode = load_task(data_dir, task_id).get("schedule", {}).get("mode")
-    if mode == "continuous":
-        return run_continuous(data_dir, task_id, **options, **({} if clock is None else {"clock": clock}))
-    if mode == "count":
-        return run_counted(data_dir, task_id, **options)
-    return run_cycle(data_dir, task_id, **options)
+    directory = task_directory(data_dir, task_id)
+    halted = stopped_result(directory, task_id)
+    if halted is not None:
+        return halted  # a stop record comes first: no new submission, no judgment
+    try:
+        if mode == "continuous":
+            return run_continuous(data_dir, task_id, **options, **({} if clock is None else {"clock": clock}))
+        if mode == "count":
+            return run_counted(data_dir, task_id, **options)
+        return run_cycle(data_dir, task_id, **options)
+    except (SubmissionError, ReviewError) as exc:  # a stop that arrived while this run was going
+        halted = stopped_result(directory, task_id)
+        if getattr(exc, "code", None) != STOPPED or halted is None:
+            raise
+        return halted
 
 
 def show_task(data_dir: Path, task_id: str) -> dict[str, object]:

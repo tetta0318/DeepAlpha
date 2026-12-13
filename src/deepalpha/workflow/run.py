@@ -123,17 +123,23 @@ def _closed(task_id, report, steps, state):
 def run_cycle(
     data_dir: Path, task_id: str, *, config: Path | None = None, project_id: str | None = None,
     command: str = "gleaner", max_steps: int = 120, poll_seconds: float = 5.0, sleep=time.sleep,
-    catalog: bytes | None = None, fetcher=None,
+    catalog: bytes | None = None, fetcher=None, register: bool = True,
 ) -> dict:
-    """Register, advance, wait and close a single cycle; return a closed or step_limit result."""
+    """Register, advance, wait and close a single cycle; return a closed or step_limit result.
+
+    ``register=False`` is one dispatch pass: it prepares and advances but enqueues nothing ("prepared" when the root
+    waits for its registration).
+    """
     return _run(data_dir, task_id, 1, None, config=config, project_id=project_id, command=command,
-                max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep, catalog=catalog, fetcher=fetcher)
+                max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep, catalog=catalog, fetcher=fetcher,
+                register=register)
 
 
 def run_cycle_at(
     data_dir: Path, task_id: str, cycle: int, root_slice_id: str, *, config: Path | None = None,
     project_id: str | None = None, command: str = "gleaner", max_steps: int = 120,
     poll_seconds: float = 5.0, sleep=time.sleep, catalog: bytes | None = None, fetcher=None, clock=None,
+    register: bool = True,
 ) -> dict:
     """Internal entry: open cycle ``cycle`` with the caller's root UUID v4 (cycle 1: the task ID) and run it."""
     task = load_task(data_dir, task_id)
@@ -141,11 +147,11 @@ def run_cycle_at(
         require_prepared(task_directory(data_dir, task_id), {**task, "task_id": task_id}, cycle, root_slice_id)
     return _run(data_dir, task_id, cycle, root_slice_id, config=config, project_id=project_id,
                 command=command, max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep,
-                catalog=catalog, fetcher=fetcher, counted=True, clock=clock)
+                catalog=catalog, fetcher=fetcher, counted=True, clock=clock, register=register)
 
 
 def _run(data_dir, task_id, cycle, root_slice_id, *, config, project_id, command, max_steps, poll_seconds,
-         sleep, catalog, fetcher, counted=False, clock=None):
+         sleep, catalog, fetcher, counted=False, clock=None, register=True):
     if not isinstance(max_steps, int) or max_steps < 1:
         raise ValueError("The step limit must be a positive integer.")
     if not 0 < poll_seconds < math.inf:
@@ -163,7 +169,9 @@ def _run(data_dir, task_id, cycle, root_slice_id, *, config, project_id, command
     if not registered:
         submit_task(data_dir, task_id, config=config, project_id=project_id, command=command,
                     kind="thought", purpose="single_cycle", catalog=catalog,
-                    cycle=cycle, root_slice_id=root_slice_id)
+                    cycle=cycle, root_slice_id=root_slice_id, register=register)
+        if not register:
+            return {"task_id": task_id, "status": "prepared", "steps": 0}
         state = _read(directory, cycle)
     if "tree" not in state:
         show_tree(data_dir, task_id, cycle)  # open the tree so its creation is not counted as progress
@@ -174,7 +182,7 @@ def _run(data_dir, task_id, cycle, root_slice_id, *, config, project_id, command
     errors = []
     for steps in range(1, max_steps + 1):
         try:
-            advance_tree(data_dir, task_id, command=command, fetcher=fetcher, cycle=cycle)
+            advance_tree(data_dir, task_id, command=command, fetcher=fetcher, cycle=cycle, register=register)
             errors = []
         except AdvanceError as exc:
             if not exc.transient:

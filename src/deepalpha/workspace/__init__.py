@@ -12,6 +12,7 @@ from .errors import InvalidTaskRecord
 from .fetch import HostRecords
 from .dispatch import load_dispatch, lock_dispatch, release, reserve, settle
 from .ops import load_ops, lock_ops, new_ops, save_ops
+from .stop import attempted_keys, is_stopped, load_drain, load_stop, mark_attempt, publish_stop, save_drain
 from .submission import InitialSubmission, lock_submission, open_cycle_state, read_json as _read_json
 
 

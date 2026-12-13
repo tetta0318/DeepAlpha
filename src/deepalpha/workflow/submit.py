@@ -9,7 +9,10 @@ from ..gleaner import (
     stage_source, submission_target, validate_source_path,
 )
 from ..research import render_brief, root_research_spec, thought_goal
-from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission, open_cycle_state, task_directory
+from ..workspace import (
+    InvalidTaskRecord, is_stopped, load_task, lock_initial_submission, mark_attempt, open_cycle_state,
+    task_directory,
+)
 from .catalog import load_catalog
 from .cycle import require_prepared, reserve_purpose, thought_root_spec
 from .tree import input_sha256
@@ -51,9 +54,12 @@ def _new_slice_id(task_id: str, cycle: int, root_slice_id: str | None, purpose: 
 def submit_task(
     data_dir: Path, task_id: str, *, config: Path, project_id: str, command: str = "gleaner",
     kind: str = "research", purpose: str | None = None, catalog: bytes | None = None,
-    cycle: int = 1, root_slice_id: str | None = None,
+    cycle: int = 1, root_slice_id: str | None = None, register: bool = True,
 ) -> dict[str, object]:
+    """Prepare the root and, unless ``register`` is false, enqueue it; a stopped task refuses (task_stopped)."""
     task = load_task(data_dir, task_id)
+    if is_stopped(task_directory(data_dir, task_id)):
+        raise SubmissionError("The task is stopped.", code="task_stopped")
     attachments = task.get("attachments")
     if kind not in ("thought", "research"):
         raise SubmissionError("Unknown root slice kind.")
@@ -106,6 +112,14 @@ def submit_task(
                 raise SubmissionError("Saved submission contents have changed.")
         workspace.save(record, metrics)
         failpoint("submit.prepared")
+        if not register:
+            return {"task_id": task_id, "cycle": cycle, "slice_id": slice_id,
+                    "idempotency_key": record["idempotency_key"], "gleaner_task_id": known_id, "duplicate": False,
+                    **({"kind": kind} if kind == "thought" else {})}
+        if is_stopped(workspace.directory):  # checked again under the cycle lock, right before the call
+            raise SubmissionError("The task is stopped.", code="task_stopped")
+        if purpose == "single_cycle":
+            mark_attempt(workspace.directory, cycle, record["idempotency_key"])
         gleaner_task_id, duplicate = register_submission(record, command)
         failpoint("submit.enqueued")
         workspace.save({**record, "gleaner_task_id": gleaner_task_id}, metrics)

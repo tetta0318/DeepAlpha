@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..failpoint import failpoint
 from ..gleaner import SubmissionError, submission_target
 from ..workspace import (
-    InitialSubmission, load_ops, load_task, lock_ops, new_ops, save_ops, task_directory,
+    InitialSubmission, is_stopped, load_ops, load_task, lock_ops, new_ops, save_ops, task_directory,
 )
 from .catalog import check_sources
 from .handoff import prepare_cycle_inputs
@@ -48,8 +48,14 @@ def _open_next(data_dir, task_id, directory, ops, target):
     return ops
 
 
+def _refuse_stopped(directory):
+    if is_stopped(directory):
+        raise SubmissionError("The task is stopped.", code="task_stopped")
+
+
 def _enter(data_dir, task_id, directory, target):
     with lock_ops(directory):
+        _refuse_stopped(directory)
         ops = load_ops(directory)
         if ops is None:
             ops = new_ops()
@@ -65,6 +71,7 @@ def _settle(directory, number, hours=None):
     A continuous task (``hours``) also schedules its next review at the closing time plus ``hours``.
     """
     with lock_ops(directory):
+        _refuse_stopped(directory)
         ops = load_ops(directory)
         if ops["last_closed_cycle"] is not None and ops["last_closed_cycle"] >= number:
             return ops
@@ -75,6 +82,15 @@ def _settle(directory, number, hours=None):
         save_ops(directory, ops)
         failpoint("ops.closed")
         return ops
+
+
+def _fail(directory, exc):
+    """Record the terminal failure of the tree; a stop that came first stays in force."""
+    with lock_ops(directory):
+        _refuse_stopped(directory)
+        ops = load_ops(directory)
+        ops.update(status="failed", reason=str(exc))
+        save_ops(directory, ops)
 
 
 def _target(directory, config, project_id):
@@ -112,9 +128,9 @@ def _report_fields(directory, number):
 def run_counted(
     data_dir: Path, task_id: str, *, config: Path | None = None, project_id: str | None = None,
     command: str = "gleaner", max_steps: int = 120, poll_seconds: float = 5.0, sleep=time.sleep,
-    catalog: bytes | None = None, fetcher=None,
+    catalog: bytes | None = None, fetcher=None, register: bool = True,
 ) -> dict:
-    """Advance a counted task; one step budget covers every cycle of this call."""
+    """Advance a counted task; one step budget covers every cycle of this call (``register=False``: a dispatch pass)."""
     if not isinstance(max_steps, int) or max_steps < 1:
         raise ValueError("The step limit must be a positive integer.")
     if not 0 < poll_seconds < math.inf:
@@ -141,12 +157,10 @@ def run_counted(
         shared = catalog if catalog is not None or number == 1 else InitialSubmission(directory, cycle=number).read_catalog()
         try:
             result = run_cycle_at(data_dir, task_id, number, root, config=config_, project_id=project, command=command,
-                                  max_steps=left, poll_seconds=poll_seconds, sleep=sleep, catalog=shared, fetcher=fetcher)
+                                  max_steps=left, poll_seconds=poll_seconds, sleep=sleep, catalog=shared, fetcher=fetcher,
+                                  register=register)
         except RunError as exc:
-            with lock_ops(directory):
-                ops = load_ops(directory)
-                ops.update(status="failed", reason=str(exc))
-                save_ops(directory, ops)
+            _fail(directory, exc)
             raise
         total += result["steps"]
         left -= result["steps"]
@@ -172,6 +186,7 @@ def _begin(data_dir, task_id, directory, target, catalog, clock):
     _check_start(directory, target, catalog)
     opened = open_review_cycle(data_dir, task_id, target=target, clock=clock)
     with lock_ops(directory):
+        _refuse_stopped(directory)
         ops = opened or load_ops(directory)
         if opened is None:
             if ops is not None and ops["status"] not in ("ready", "active", "failed"):
@@ -185,7 +200,7 @@ def _begin(data_dir, task_id, directory, target, catalog, clock):
 def run_continuous(
     data_dir: Path, task_id: str, *, config: Path | None = None, project_id: str | None = None,
     command: str = "gleaner", max_steps: int = 120, poll_seconds: float = 5.0, sleep=time.sleep,
-    catalog: bytes | None = None, fetcher=None, clock=utc_now,
+    catalog: bytes | None = None, fetcher=None, clock=utc_now, register: bool = True,
 ) -> dict:
     """Advance a continuous task by at most one cycle; a waiting task starts with the review judgment."""
     if not isinstance(max_steps, int) or max_steps < 1:
@@ -216,12 +231,9 @@ def run_continuous(
     try:
         result = run_cycle_at(data_dir, task_id, number, root, config=config_, project_id=project, command=command,
                               max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep, catalog=shared,
-                              fetcher=fetcher, clock=clock)
+                              fetcher=fetcher, clock=clock, register=register)
     except RunError as exc:
-        with lock_ops(directory):
-            ops = load_ops(directory)
-            ops.update(status="failed", reason=str(exc))
-            save_ops(directory, ops)
+        _fail(directory, exc)
         raise
     if result["status"] != "closed":
         return {**result, "cycle": number, "reason": None}

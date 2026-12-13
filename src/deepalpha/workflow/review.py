@@ -14,7 +14,7 @@ from uuid import uuid4
 from ..failpoint import failpoint
 from ..gleaner import SubmissionError
 from ..workspace import (
-    InitialSubmission, ReviewError, load_ops, load_task, lock_ops, new_ops, read_source, save_ops, store_source,
+    InitialSubmission, ReviewError, is_stopped, load_ops, load_task, lock_ops, new_ops, read_source, save_ops, store_source,
     task_directory,
 )
 from .handoff import prepare_cycle_inputs
@@ -44,6 +44,11 @@ def due_time(base: str, hours: int) -> str:
 
 def review_hours(task: dict) -> int:
     return task["schedule"].get("review_hours", DEFAULT_HOURS)
+
+
+def _refuse_stopped(directory):
+    if is_stopped(directory):
+        raise ReviewError("The task is stopped.", code="task_stopped")
 
 
 def _continuous(data_dir, task_id):
@@ -95,6 +100,7 @@ def request_review(data_dir: Path, task_id: str, file: Path | str | None = None,
     task = _continuous(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
     with lock_ops(directory):
+        _refuse_stopped(directory)
         ops = load_ops(directory) or new_ops(1, "ready")
         if ops["status"] not in _OPEN:
             raise ReviewError(f"A {ops['status']} task takes no review.", code="review_task_closed")
@@ -117,6 +123,7 @@ def periodic_review(data_dir: Path, task_id: str, *, clock: Callable[[], datetim
     task = _continuous(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
     with lock_ops(directory):
+        _refuse_stopped(directory)
         ops = load_ops(directory)
         if ops is None or ops["status"] != "waiting_review":
             return {"result": "not_waiting"}
@@ -183,6 +190,7 @@ def open_review_cycle(data_dir: Path, task_id: str, *, target: dict | None = Non
     task = _continuous(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
     with lock_ops(directory):
+        _refuse_stopped(directory)
         ops = load_ops(directory) or new_ops(1, "ready")
         transition = _transition(data_dir, task_id, task, directory, ops, clock)
         if transition is None:
