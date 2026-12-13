@@ -1,0 +1,51 @@
+{
+  "catalog_version": 1,
+  "user_agent": "DeepAlpha/0.1",
+  "pdf_command": [
+    "pdftotext",
+    "-layout",
+    "{input}",
+    "-"
+  ],
+  "entries": [
+    {
+      "id": "furukawa-electric-ir",
+      "description": "古河電気工業の投資家向け資料。決算短信、決算説明会の資料と質疑応答、FACTBOOK（日本語、PDF）。",
+      "domains": [
+        "www.furukawaelectric.com"
+      ],
+      "search": null,
+      "seeds": [
+        "https://www.furukawaelectric.com/ir/library/finalreport/"
+      ],
+      "terms": "2026-12-14 確認。このサイトについて https://www.furukawaelectric.com/about.html により、私的使用の複製と引用など著作権法で認められる範囲で利用できる。自動取得を禁じる条項はない。robots.txt は 404（制限なし）。",
+      "min_interval_seconds": 5
+    },
+    {
+      "id": "sumitomo-electric-ir",
+      "description": "住友電気工業の投資家向け資料。決算短信、補足資料、ファクトブック、説明会資料（日本語、PDF）。",
+      "domains": [
+        "sumitomoelectric.com"
+      ],
+      "search": null,
+      "seeds": [
+        "https://sumitomoelectric.com/jp/ir/library"
+      ],
+      "terms": "2026-12-14 確認。利用条件 https://sumitomoelectric.com/jp/terms-use により、非営利の目的で利用者の内部に限り文書を複製できる（著作権表示が条件）。営利目的の利用は禁止。自動取得を禁じる条項はない。robots.txt は /search/ や管理用の領域だけを禁じる。",
+      "min_interval_seconds": 5
+    },
+    {
+      "id": "sakura-internet-ir",
+      "description": "さくらインターネットの投資家向け資料。決算短信、決算説明資料（日本語、PDF）。",
+      "domains": [
+        "www.sakura.ad.jp"
+      ],
+      "search": null,
+      "seeds": [
+        "https://www.sakura.ad.jp/corporate/ir/library/"
+      ],
+      "terms": "2026-12-14 確認。本サイトご利用にあたって https://www.sakura.ad.jp/corporate/usage により、私的利用その他法律で認められる範囲で利用できる。自動取得を禁じる条項はない。robots.txt は /search と /corporate/search/ だけを禁じる。",
+      "min_interval_seconds": 5
+    }
+  ]
+}
