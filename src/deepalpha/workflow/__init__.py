@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..gleaner import GleanerError, SubmissionError
-from ..workspace import InvalidTaskId, InvalidTaskRecord, load_task, save_task
+from ..workspace import InvalidTaskId, InvalidTaskRecord, load_ops, load_task, save_task, task_directory
 
 from . import tree
 from .cycle import cycle_phase, evidence_reachable
@@ -13,12 +13,13 @@ from .acquire import verify_fetch
 from .advance import AdvanceError, advance_tree, show_tree
 from .collect import collect_task
 from .report import close_cycle
+from .multi_cycle import run_counted
 from .run import RunError, run_cycle, run_cycle_at
 from .sources_check import check_catalog
 from .submit import submit_task
 
 __all__ = [
-    "AdvanceError",     "RunError", "verify_fetch", "check_catalog", "run_cycle", "run_cycle_at", "close_cycle", "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
+    "AdvanceError",     "RunError", "verify_fetch", "check_catalog", "run_cycle", "run_cycle_at", "run_counted", "run_task", "close_cycle", "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
     "InvalidTaskRecord", "GleanerError", "SubmissionError", "collect_task", "create_task", "show_task", "submit_task",
 ]
 
@@ -72,6 +73,13 @@ def create_task(
     return task_id
 
 
+def run_task(data_dir: Path, task_id: str, **options) -> dict:
+    """Run a one-time task as a single cycle and a counted task cycle by cycle (the CLI entry)."""
+    if load_task(data_dir, task_id).get("schedule", {}).get("mode") == "count":
+        return run_counted(data_dir, task_id, **options)
+    return run_cycle(data_dir, task_id, **options)
+
+
 def show_task(data_dir: Path, task_id: str) -> dict[str, object]:
     record = load_task(data_dir, task_id)
     if "cycle" not in record:
@@ -79,4 +87,10 @@ def show_task(data_dir: Path, task_id: str) -> dict[str, object]:
             effort="standard", format="report", priority="normal", scope=None,
             attachments=[], schedule=_schedule("once"), cycle=None,
         )
+    ops = load_ops(task_directory(data_dir, task_id))
+    if ops is not None:  # a managed task adds its operating state; one-cycle tasks have no ops.json
+        report = None if ops["last_closed_cycle"] is None else f"cycles/{ops['last_closed_cycle']}/report.md"
+        record.update(cycle=ops["current_cycle"], ops_status=ops["status"], reason=ops["reason"],
+                      latest_report=report, next_review_at=ops["next_review_at"],
+                      pending_source=ops["pending_source"] is not None)
     return record

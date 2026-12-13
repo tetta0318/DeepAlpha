@@ -1,5 +1,6 @@
 """Drive the run command through separate CLI processes with a stateful fake Gleaner."""
 
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -304,3 +305,161 @@ class RunReportTests(TestCase):
         self.assertIn("fetch_record_changed", done.stderr)
         self.assertFalse(self.path.exists())
         self.assertEqual(self.case.state["single_cycle"]["status"], "active")
+
+
+# --- 7A-06 to 7A-09: counted tasks through separate CLI processes ---
+from concurrent.futures import ThreadPoolExecutor
+
+from support.auto import multi_script
+
+OPEN_QUESTION = ["夜勤の配置人数"]
+
+
+class CountedCliTests(TestCase):
+    def start(self, root, *create, script=None):
+        self.case = case = Scenario(Path(root))
+        case.env = {"LOCK_CYCLE": "auto"}  # the fake checks the lock of the cycle ops.json publishes
+        case.task = case.cli("create", "夜間開館の配置は？", "--attach", str(case.source), *create).stdout.strip()
+        case.directory = case.root / "data/tasks" / case.task
+        case.use_cycle(1)
+        self.responder = Responder(case, script or multi_script([OPEN_QUESTION, []]), "", follow=True)
+
+    def run_cli(self, *extra, stop_at=None):
+        args = ["run", self.case.task, "--gleaner-command", FAKE, "--poll-seconds", "0.01",
+                "--gleaner-config", str(self.case.config), "--project-id", "test", *extra]
+        return self.case.cli(*args, check=False, stop_at=stop_at)
+
+    def closed_cycles(self):
+        path = self.case.directory / "ops.json"
+        return json.loads(path.read_text())["last_closed_cycle"] if path.exists() else None
+
+    def drive(self, *extra, stop_at=None, budget="3", limit=80, after_first=False):
+        """Alternate the fake Gleaner and ``run``; ``after_first`` arms the stop only once cycle 1 is closed."""
+        for _ in range(limit):
+            self.responder()
+            armed = stop_at if not after_first or self.closed_cycles() == 1 else None
+            done = self.run_cli("--max-steps", budget, *extra, stop_at=armed)
+            if done.returncode != 2:
+                return done
+        self.fail("The run did not finish.")
+
+    def queue(self):
+        queue = self.case.root / "queue.json"
+        return list(json.loads(queue.read_text())) if queue.exists() else []
+
+    def state(self, number):
+        return json.loads((self.case.directory / f"cycles/{number}/state.json").read_text())
+
+    def test_7a06_three_cycle_conditions_reports_and_tree(self):
+        with TemporaryDirectory() as tmp:
+            self.start(tmp, "--cycles", "3", "--effort", "detailed", "--format", "ranking")
+            task = json.loads(self.case.cli("show", self.case.task).stdout)
+            self.assertEqual((task["schedule"], task["effort"], task["format"]),
+                             ({"mode": "count", "max_cycles": 3}, "detailed", "ranking"))
+            done = self.drive()
+            self.assertEqual(done.returncode, 0, done.stderr)
+            result = json.loads(done.stdout)
+            self.assertEqual((result["status"], result["reason"], result["cycle"], result["kind"]),
+                             ("closed", "sufficient", 2, "answered"))
+            self.assertFalse((self.case.directory / "cycles/3").exists())
+            self.assertFalse([k for k in self.queue() if f":{self.case.task}:3:" in k])
+            self.assertEqual(self.state(2)["outcome"]["report"]["sha256"], result["report_sha256"])
+            shown = json.loads(self.case.cli("show", self.case.task).stdout)
+            self.assertEqual((shown["ops_status"], shown["reason"], shown["cycle"], shown["latest_report"]),
+                             ("closed", "sufficient", 2, "cycles/2/report.md"))
+            context = (self.case.directory / "context.md").read_bytes()
+            self.assertTrue(json.loads(self.case.cli("tree", self.case.task).stdout)["tree_path"].endswith("cycles/2/tree.md"))
+            old = json.loads(self.case.cli("tree", self.case.task, "--cycle", "1").stdout)
+            self.assertTrue(old["tree_path"].endswith("cycles/1/tree.md"))
+            self.assertEqual((self.case.directory / "context.md").read_bytes(), context)  # no rewind
+
+    def test_7a07_cycle_limit_exits_zero_with_the_open_question(self):
+        with TemporaryDirectory() as tmp:
+            self.start(tmp, "--cycles", "2", script=multi_script([OPEN_QUESTION]))
+            done = self.drive()
+            self.assertEqual(done.returncode, 0, done.stderr)
+            result = json.loads(done.stdout)
+            self.assertEqual((result["status"], result["reason"], result["cycle"]), ("closed", "cycle_limit", 2))
+            self.assertIn("夜勤の配置人数", (self.case.directory / "cycles/2/report.md").read_text())
+            self.assertFalse((self.case.directory / "cycles/3").exists())
+
+    def test_7a07_failed_tree_exits_one_without_a_report(self):
+        with TemporaryDirectory() as tmp:
+            self.start(tmp, "--repeat", "2", script=multi_script(fail=True))
+            done = self.drive()
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertIn("The tree is", done.stderr)
+            self.assertFalse((self.case.directory / "cycles/1/report.md").exists())
+
+    def test_7a08_cycles_alias_and_unsupported_counts(self):
+        with TemporaryDirectory() as tmp:
+            case = Scenario(Path(tmp))
+            args = ("create", "調査", "--attach", str(case.source))
+
+            def show(*extra):
+                done = case.cli(*args, *extra)
+                record = json.loads(case.cli("show", done.stdout.strip()).stdout)
+                return {k: v for k, v in record.items() if k != "task_id"}
+
+            self.assertEqual(show("--cycles", "1"), show("--repeat", "once"))
+            self.assertEqual(show("--cycles", "2")["schedule"], {"mode": "count", "max_cycles": 2})
+            self.assertEqual(show("--cycles", "3")["schedule"], {"mode": "count", "max_cycles": 3})
+            for bad in (("--cycles", "4"), ("--cycles", "0"), ("--cycles", "2", "--repeat", "2")):
+                self.assertEqual(case.cli(*args, *bad, check=False).returncode, 2, bad)
+            task = case.cli(*args, "--repeat", "4").stdout.strip()  # kept as 4, not rounded to 3
+            self.assertEqual(json.loads(case.cli("show", task).stdout)["schedule"], {"mode": "count", "max_cycles": 4})
+            done = case.cli("run", task, "--gleaner-command", FAKE, "--gleaner-config", str(case.config),
+                            "--project-id", "test", check=False)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("cycle_count_unsupported", done.stderr)
+            self.assertIn(task, done.stderr)
+            self.assertEqual(done.stdout, "")
+            self.assertFalse((case.root / "queue.json").exists())
+            self.assertEqual(sorted(p.name for p in (case.root / "data/tasks" / task / "cycles/1").iterdir()), ["state.json"])
+            self.assertFalse((case.root / "data/tasks" / task / "ops.json").exists())
+
+    def test_7a09_budget_of_one_ends_with_exit_two_and_resumes_without_redoing_cycle_one(self):
+        with TemporaryDirectory() as tmp:
+            self.start(tmp, "--cycles", "3")
+            for _ in range(80):
+                self.responder()
+                done = self.run_cli("--max-steps", "1")
+                if done.returncode == 2 and json.loads(done.stdout).get("reason") == "questions_remain":
+                    break
+            result = json.loads(done.stdout)
+            self.assertEqual((done.returncode, result["status"], result["cycle"]), (2, "step_limit", 1))
+            self.assertEqual(self.state(1)["outcome"]["report"]["sha256"], result["report_sha256"])
+            before = self.queue()
+            self.assertFalse((self.case.directory / "cycles/2").exists())
+            self.assertEqual(json.loads(self.case.cli("show", self.case.task).stdout)["ops_status"], "next_cycle")
+            self.responder()
+            again = self.run_cli("--max-steps", "1")
+            self.assertEqual(again.returncode, 2)
+            self.assertTrue((self.case.directory / "cycles/2").is_dir())
+            self.assertEqual([k for k in self.queue() if ":1:" in k], [k for k in before if ":1:" in k])
+
+    def test_7a09_every_stop_point_resumes_to_one_root_and_one_report_hash(self):
+        for point in ("report.written", "report.closed", "ops.closed", "ops.transition_saved",
+                      "ops.cycle_prepared", "ops.cycle_opened", "submit.recorded"):  # the last: second root accepted
+            with self.subTest(point=point), TemporaryDirectory() as tmp:
+                self.start(tmp, "--cycles", "3")
+                stopped = self.drive(stop_at=point, after_first=point == "submit.recorded",
+                                    budget="1" if point == "submit.recorded" else "3")  # cycle 1 closes on a budget's last step
+                self.assertEqual(stopped.returncode, 86, (stopped.stdout, stopped.stderr))
+                first_keys = [k for k in self.queue() if ":1:" in k]
+                with ThreadPoolExecutor(2) as pool:  # two processes resume the same task together
+                    jobs = [pool.submit(self.run_cli, "--max-steps", "3") for _ in range(2)]
+                    codes = [job.result().returncode for job in jobs]
+                self.assertTrue(all(code in (0, 2) for code in codes), codes)
+                done = self.drive()
+                self.assertEqual(done.returncode, 0, done.stderr)
+                state = self.state(2)
+                root = state["origin"]["root_slice_id"]
+                self.assertEqual(state["tree"]["root_node_id"], root)
+                self.assertEqual(len([k for k in self.queue() if k.startswith(f"deepalpha:{self.case.task}:2:") and k.endswith(root)]), 1)
+                self.assertEqual([k for k in self.queue() if ":1:" in k], first_keys)  # cycle 1 not redone
+                report = hashlib.sha256((self.case.directory / "cycles/1/report.md").read_bytes()).hexdigest()
+                self.assertEqual(state["origin"]["previous"]["report"]["sha256"], report)
+                ops = json.loads((self.case.directory / "ops.json").read_text())
+                self.assertEqual((ops["status"], ops["transition"]), ("closed", None))
+                self.assertEqual(len(list((self.case.directory / "cycles").iterdir())), 2)

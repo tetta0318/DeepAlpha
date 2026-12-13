@@ -11,12 +11,15 @@ import json
 
 
 class Responder:
-    def __init__(self, case, respond, material="", frozen=False):
+    def __init__(self, case, respond, material="", frozen=False, follow=False):
         self.case, self.respond, self.material, self.frozen = case, respond, material, frozen
+        self.follow = follow  # a counted run: track the cycle that ops.json publishes
         self.stage, self.sleeps = {}, []
 
     def __call__(self, seconds=0):
         self.sleeps.append(seconds)
+        if self.follow and (self.case.directory / "ops.json").exists():
+            self.case.use_cycle(json.loads((self.case.directory / "ops.json").read_text())["current_cycle"])
         with (self.case.cycle / ".submit.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if a run holds the lock
         if self.frozen:
@@ -38,7 +41,7 @@ class Responder:
                 continue
             self.case.complete(sid, action, children, summary=summary or "Verified.",
                                answer=answer or "Final answer", source=rest[0] if rest else -1,
-                               open_questions=rest[1] if len(rest) > 1 else ())
+                               **({"open_questions": rest[1]} if len(rest) > 1 else {}))
 
     def enqueued(self):
         queue = self.case.root / "queue.json"
@@ -82,4 +85,27 @@ def reference_script():
             failed.append(node["node_id"])
             return "fail", (), "", None
         return script(state, node, material)
+    return respond
+
+
+def multi_script(questions=(), stop=False, fail=False):
+    """Script of a counted task: preliminary, one branch, then the root answers with ``questions[cycle - 1]``
+    (the last entry repeats). With ``stop`` the root stops at planning; with ``fail`` its first slice fails."""
+    def respond(state, node, material):
+        if node["node_id"] == state["tree"]["root_node_id"]:
+            if fail:
+                return "fail", (), "", None
+            if node["round"] == 1:
+                return "spawn", [("thought", "前調査", tuple(range(1, 1 + len(node["inputs"]))))], "", None
+            if stop:
+                return "stop", (), "", None
+            if node["round"] == 2:
+                return "spawn", [("thought", "枝", 1)], "", None
+            cycle = min(state["cycle"], len(questions) or 1) - 1
+            return "answer", (), "", "結論", -1, list(questions[cycle]) if questions else []
+        if node["question"] == "前調査":
+            return ("spawn", [("research", "対象は？", 1)], "", None) if node["round"] == 1 else ("answer", (), "", "背景を確認した。")
+        if node["kind"] == "thought":
+            return "answer", (), "", "検討した。"
+        return None, (), "中央館。", None
     return respond
