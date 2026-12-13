@@ -1,0 +1,75 @@
+{
+  "catalog_version": 1,
+  "user_agent": "DeepAlpha/0.1",
+  "pdf_command": null,
+  "entries": [
+    {
+      "id": "current-awareness",
+      "description": "国立国会図書館「カレントアウェアネス・ポータル」。図書館の動向・事例の記事（日本語）。サイト内検索は robots.txt で不可なので、一覧ページか記事のリンクをたどる。",
+      "domains": [
+        "current.ndl.go.jp"
+      ],
+      "search": null,
+      "seeds": [
+        "https://current.ndl.go.jp/car/27903",
+        "https://current.ndl.go.jp/car/23721",
+        "https://current.ndl.go.jp/ca1884",
+        "https://current.ndl.go.jp/car",
+        "https://current.ndl.go.jp/ca"
+      ],
+      "terms": "2026-12-13 確認。サイトポリシー https://current.ndl.go.jp/sitepolicy に機械的な取得の禁止はない。転載は原則申請が必要なので、本文は調査用に手元で保存するだけとし、報告では引用と出典の記載にとどめる。robots.txt は記事を許可、/?s= を禁止。",
+      "min_interval_seconds": 5
+    },
+    {
+      "id": "mext-library",
+      "description": "文部科学省の図書館振興のページ。公立図書館の施策・調査報告・事例（日本語）。",
+      "domains": [
+        "www.mext.go.jp"
+      ],
+      "search": null,
+      "seeds": [
+        "https://www.mext.go.jp/a_menu/shougai/tosho/",
+        "https://www.mext.go.jp/a_menu/shougai/tosho/houkoku/06040715/016.htm"
+      ],
+      "terms": "2026-12-13 確認。ウェブサイト利用規約 https://www.mext.go.jp/b_menu/1351168.htm により、出典を記載すれば複製・翻案を含め自由に利用できる。robots.txt は 404（制限なし）。",
+      "min_interval_seconds": 5
+    },
+    {
+      "id": "reference-db",
+      "description": "レファレンス協同データベース。全国の図書館が調べた質問と回答の事例（日本語）。",
+      "domains": [
+        "crd.ndl.go.jp"
+      ],
+      "search": null,
+      "seeds": [
+        "https://crd.ndl.go.jp/reference/detail?page=ref_view&id=1000251422"
+      ],
+      "terms": "2026-12-13 確認。サイトポリシー https://crd.ndl.go.jp/jp/sitepolicy/index.html に機械的な取得の禁止はない。データの利用には提供館の許諾が要るので、本文は手元の調査だけに使い、報告では引用と出典の記載にとどめる。robots.txt は許可。",
+      "min_interval_seconds": 5
+    },
+    {
+      "id": "ndl-search",
+      "description": "国立国会図書館サーチ。図書・報告書・雑誌記事の書誌の検索（本文はない。どんな調査報告があるかを知る手掛かり）。",
+      "domains": [
+        "ndlsearch.ndl.go.jp"
+      ],
+      "search": "https://ndlsearch.ndl.go.jp/search?cs=bib&keyword={query}",
+      "seeds": [],
+      "terms": "2026-12-13 確認。サイトポリシー https://ndlsearch.ndl.go.jp/help/sitepolicy に機械的な取得の禁止はない。国立国会図書館作成の書誌データは自由に利用できる。robots.txt は検索を許可。",
+      "min_interval_seconds": 5
+    },
+    {
+      "id": "wikipedia-ja",
+      "description": "ウィキペディア日本語版の記事。用語や概要を知る手掛かり（二次資料）。特別ページの検索は使わない。",
+      "domains": [
+        "ja.wikipedia.org"
+      ],
+      "search": null,
+      "seeds": [
+        "https://ja.wikipedia.org/wiki/%E5%85%AC%E7%AB%8B%E5%9B%B3%E6%9B%B8%E9%A4%A8"
+      ],
+      "terms": "2026-12-13 確認。利用規約 https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use は、サービスを妨げる自動利用を禁じる。間隔を空けた少数の記事の取得に限る。本文は CC BY-SA（出典の記載が必要）。robots.txt は記事を許可。",
+      "min_interval_seconds": 5
+    }
+  ]
+}
