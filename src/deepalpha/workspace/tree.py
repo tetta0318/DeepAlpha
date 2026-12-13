@@ -102,6 +102,8 @@ def render_result(node: dict, facts: dict | None = None) -> str:
         lines += ["## 判断", "", facts["title"], "", "## 結論", "", facts["answer"], "",
                   "## 未確認点", *_bullets(facts.get("open_questions", [])), "",
                   "## 根拠", *_bullets(facts.get("evidence", []))]
+        if "digest_of" in node:
+            lines += ["", "## まとめた結果", *_bullets([p for p in node["inputs"] if p.endswith("/result.md")])]
     elif status == "stopped":
         lines += ["## 判断", "", facts["title"], "", "## 停止理由", "",
                   facts.get("stop_reason", node["reason"]), "",
@@ -159,6 +161,10 @@ def _status(node: dict) -> str:
     return node["status"]
 
 
+def _group(node):
+    return f"第{node['level']}段 {node['index']}/{node['count']}"
+
+
 def _summary(directory: Path, state: dict, node: dict) -> str:
     cycle, nodes = state["cycle"], state["nodes"]
     base = f"cycles/{cycle}/summaries"
@@ -173,13 +179,30 @@ def _summary(directory: Path, state: dict, node: dict) -> str:
     lines += [f"- 回{s['round']}: " + _link(base, _slice_path(cycle, s["slice_id"], "decision.md"),
                                            _decision_title(directory, s["slice_id"], cycle) or "decision.md")
               for s in decisions] or ["- なし"]
-    lines += ["", "## 直接の子"]
-    for child_id in node["children"]:
+    digest = "digest_of" in node
+    lines += ["", "## まとめた結果" if digest else "## 直接の子"]
+    children = node["members"] if digest else node["children"]
+    for child_id in children:
         child = nodes[child_id]
         shown = f"{_KIND[child['kind']]}: {_line(child['question'])} ({_status(child)})"
         lines.append("- " + (_link(base, child["result_path"], shown) if child["result_path"] else shown))
-    if not node["children"]:
+    if not children:
         lines.append("- なし")
+    if not digest:
+        lines += ["", "## 中間まとめ"]
+        for digest_id in node.get("digests", []):
+            item = nodes[digest_id]
+            label = f"{_group(item)}（{len(item['members'])}件）"
+            link = _link(base, item["result_path"], label) if item["result_path"] else label
+            lines.append(f"- {link} [{item['status']}]")
+        if not node.get("digests"):
+            lines.append("- なし")
+    lines += ["", "## 入力の大きさ"]
+    for entry in state["slices"]:
+        if entry.get("node_id") == node["node_id"]:
+            size = f"{entry['input_bytes']} B" if entry.get("input_bytes") is not None else "不明"
+            lines.append(f"- 回{entry['round']}・試行{entry.get('attempt', 1)}: "
+                         f"{len(entry.get('inputs', []))}件、{size}（{entry['status']}）")
     lines += ["", "## 依存先"]
     lines += [f"- {_link(base, nodes[d]['result_path'], _line(nodes[d]['question']))}"
               if nodes[d]["result_path"] else f"- {_line(nodes[d]['question'])}" for d in node["depends_on"]]
@@ -195,10 +218,12 @@ def _outline(state: dict, node_id: str, depth: int, lines: list[str]) -> None:
     base = f"cycles/{cycle}"
     target = (f"{base}/summaries/{node_id}.md" if node["kind"] == "thought" else node["result_path"])
     label = f"{_KIND[node['kind']]}: {_line(node['question'])}"
+    if "digest_of" in node:
+        label = f"中間まとめ（{_group(node)}、{len(node['members'])}件）"
     text = _link(base, target, label) if target else label
     depends = "、".join(_line(state["nodes"][d]["question"]) for d in node["depends_on"])
     lines.append(f"{'  ' * depth}- {text} [{_status(node)}]" + (f" 依存: {depends}" if depends else ""))
-    for child in node["children"]:
+    for child in [*node["children"], *node.get("digests", [])]:
         _outline(state, child, depth + 1, lines)
 
 

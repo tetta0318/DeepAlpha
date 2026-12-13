@@ -5,12 +5,13 @@ from uuid import uuid4
 
 from ..failpoint import failpoint
 from ..gleaner import GleanerError, document_statuses, submission_target
-from ..research import DecisionError, child_spec, resume_spec
+from ..research import DecisionError, child_spec, digest_fields, digest_spec, resume_spec
 from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_state, load_task, lock_tree,
     regenerate_index, save_state, task_directory, write_result,
 )
 from . import tree
+from .digest import add_digests, plan_digests
 from .cycle import apply_cycle_decision, cycle_role, round_spec, thought_root_spec
 from .collect import collect_slice
 from .submit import prepare_submission, register_submission
@@ -156,6 +157,30 @@ def _take_results(directory, state, collections):
     return state
 
 
+def _judge_parents(directory, state):
+    resumable = set()
+    for node_id in state["nodes"]:
+        plan = plan_digests(state, node_id)
+        decision = plan["decision"]
+        if decision == "resume":
+            resumable.add(node_id)
+        elif decision == "stall":
+            state = tree.stall(state, node_id, plan["stall"])
+            node = state["nodes"][node_id]
+            node["result_sha256"] = write_result(directory, node)
+            failpoint("advance.result_written")
+            save_state(directory, state)
+        elif decision == "digest":
+            groups = plan["groups"]
+            question = state["nodes"][node_id]["question"]
+            fields = [digest_fields(question, level=g["level"], index=g["index"],
+                                    count=g["count"], size=len(g["members"])) for g in groups]
+            state = add_digests(state, node_id, groups, [str(uuid4()) for _ in groups], fields)
+            save_state(directory, state)
+            failpoint("advance.digests_planned")
+    return state, resumable
+
+
 def _prepare(directory, task, root, state, node_id):
     node = state["nodes"][node_id]
     previous = next((s for s in state["slices"] if s["slice_id"] == node["slice_id"]), None)
@@ -172,11 +197,13 @@ def _prepare(directory, task, root, state, node_id):
         if node["attempt"] > 1:
             source_id = previous["slice_id"]
             spec = {**workspace.read_slice_file(source_id, "spec.json"), "slice_id": sid}
+        elif "digest_of" in node:
+            spec = digest_spec(node, entry["inputs"], task_id=task["task_id"], cycle=1, slice_id=sid)
         elif node["round"] > 1:
             spec = resume_spec(node, entry["inputs"], task_id=task["task_id"], cycle=1, slice_id=sid)
         else:
             spec = child_spec(node, task_id=task["task_id"], cycle=1)
-        if "single_cycle" in state and source_id is None:
+        if "single_cycle" in state and source_id is None and "digest_of" not in node:
             spec = round_spec(spec, cycle_role(state, node), task)
         record, metrics = prepare_submission(workspace, task, spec, _target(root),
                                              root["submission"]["project_id"], source_slice_id=source_id)
@@ -229,7 +256,10 @@ def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
         root, state = _open_tree(directory, task)
         collections, errors = _collect(directory, task, root, state, command)
         state = _take_results(directory, state, collections)
+        state, resumable = _judge_parents(directory, state)
         for node_id in state["nodes"]:
+            if state["nodes"][node_id]["status"] == "waiting_children" and node_id not in resumable:
+                continue
             if tree.executable(state, node_id):
                 try:
                     state = _prepare(directory, task, root, state, node_id)

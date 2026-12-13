@@ -142,3 +142,39 @@ class TreeStoreTests(TestCase):
             self.assertEqual(load_state(directory, 1)["applied_decisions"][-1], "later")
             regenerate_index(directory, load_state(directory, 1))
             self.assertTrue((directory / "context.md").exists())
+
+    def test_digest_node_rendering(self):  # 5B-06, 5B-13
+        with TemporaryDirectory() as name:
+            directory = Path(name)
+            state = populate(directory)
+            digest = "d4"
+            inputs = [f"cycles/1/slices/{ROOT}/decision.md", _path(A), _path(B)]
+            state["nodes"][digest] = _node(
+                digest, "thought", "中間まとめ", "answered", result_path=_path(digest), parent_node_id=ROOT,
+                inputs=inputs, digest_of=ROOT, level=1, index=1, count=2, members=[A, B])
+            state["nodes"][ROOT]["digests"] = [digest]
+            state["slices"] += [{"slice_id": digest, "node_id": digest, "status": "completed", "round": 1,
+                                 "attempt": 1, "inputs": inputs, "input_bytes": 1234},
+                                {"slice_id": ROOT + "x", "node_id": ROOT, "status": "completed", "round": 3,
+                                 "attempt": 2, "inputs": [1, 2]}]
+            facts = {"title": "T", "answer": "Common.", "open_questions": [], "evidence": [_path(A)]}
+            text = render_result(state["nodes"][digest], facts)
+            self.assertTrue(text.endswith(f"## まとめた結果\n- {_path(A)}\n- {_path(B)}\n"))
+            self.assertEqual(render_result(state["nodes"][A], FACTS[A]).count("## まとめた結果"), 0)
+            write_result(directory, state["nodes"][digest], facts)
+            save_state(directory, state)
+            regenerate_index(directory, state)
+            summaries = directory / "cycles/1/summaries"
+            root = (summaries / f"{ROOT}.md").read_text(encoding="utf-8")
+            self.assertIn("## 中間まとめ\n- [第1段 1/2（2件）](../slices/d4/result.md) [answered]", root)
+            self.assertIn("回3・試行2: 2件、不明（completed）", root)
+            own = (summaries / f"{digest}.md").read_text(encoding="utf-8")
+            self.assertNotIn("## 直接の子", own)
+            self.assertNotIn("## 中間まとめ", own)
+            self.assertIn("## まとめた結果\n- [調査: Fact A?", own)
+            self.assertIn("(../slices/b2/result.md)", own)
+            self.assertIn("回1・試行1: 3件、1234 B（completed）", own)
+            tree = (directory / "cycles/1/tree.md").read_text(encoding="utf-8")
+            self.assertIn("\n  - [中間まとめ（第1段 1/2、2件）](summaries/d4.md) [answered]", tree)
+            none = (summaries / f"{C}.md").read_text(encoding="utf-8")
+            self.assertIn("## 中間まとめ\n- なし", none)

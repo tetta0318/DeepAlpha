@@ -98,7 +98,7 @@ def _inv2(task, out):
             spawned = bool(accepted) and _decision_action(task, accepted[0], applied) == "spawn"
             if r + 1 in rounds and not spawned:
                 out.append(f"INV-2 node {node_id} has round {r + 1} without an accepted spawn in round {r}")
-            if spawned and r + 1 not in rounds:
+            if spawned and r + 1 not in rounds and node["status"] != "stalled":
                 out.append(f"INV-2 node {node_id} accepted spawn in round {r} but has no round {r + 1}")
 
 
@@ -131,7 +131,8 @@ def _inv3(task, out, final):
             continue
         planned = {c["slice_id"] for c in _json(task.slice_file(sid, "next.json"))["children"]}
         parent = state["nodes"].get(entry["node_id"], {"children": []})
-        linked = {n for n, node in state["nodes"].items() if node["parent_slice_id"] == sid}
+        linked = {n for n, node in state["nodes"].items()
+                  if node["parent_slice_id"] == sid and "digest_of" not in node}
         listed = {c for c in parent["children"] if state["nodes"].get(c, {}).get("parent_round") == entry["round"]}
         if planned != linked or planned != listed:
             out.append(f"INV-3 spawn {sid} planned {len(planned)} children, nodes link {len(linked)}, parent lists {len(listed)}")

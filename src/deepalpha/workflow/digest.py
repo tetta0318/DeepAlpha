@@ -57,7 +57,9 @@ def add_digests(state, node_id, groups, ids, fields):
     for group, new_id, text in zip(groups, ids, fields):
         if new_id in nodes or tree.slice_id_used(state, new_id):
             raise ValueError("A digest node ID must be new.")
-        node = tree.new_node(new_id, "thought", text["question"], [], text["completion"],
+        inputs = [tree.slice_path(state, parent["slice_id"], "decision")]
+        inputs.extend(nodes[m]["result_path"] for m in group["members"])
+        node = tree.new_node(new_id, "thought", text["question"], inputs, text["completion"],
                              node_id, parent["slice_id"], parent["round"])
         node.update(digest_of=node_id, level=group["level"], index=group["index"],
                     count=group["count"], members=list(group["members"]))
