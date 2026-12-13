@@ -58,3 +58,38 @@ class DigestTests(TestCase):
             digest_spec(node, inputs(), task_id=TASK, cycle=1, slice_id=DIGEST)
         root = root_thought_spec(task_id=TASK, slice_id=PARENT, question="Q?", attachments=[])
         self.assertEqual(root["allowed_actions"], ["spawn", "answer", "stop"])
+
+
+class AcquisitionDigestTests(TestCase):
+    """6A-09: digest instructions v2 (digest node with 0 and 3 inputs)."""
+
+    E = "事実の根拠には添付か取得したページ、またはそれらに到達する子の結果を evidence に挙げる。brief、検索結果、失敗理由、前回の方針だけを事実の出典にしない。"
+    C = "回答では主張ごとに claims を書く。取得資料か添付に書かれた事実は basis を fact にして資料を sources に挙げ、それ以外の推論・評価は inference にする。検索結果だけを事実の根拠にしない。"
+
+    def node(self):
+        fields = digest_fields("Root?", level=1, index=1, count=1, size=3, spec_version=2)
+        return {"kind": "thought", "question": fields["question"], "completion": fields["completion"],
+                "parent_slice_id": PARENT}
+
+    def test_fields_v2_add_e_and_c_to_the_six(self):
+        v1 = digest_fields("Root?", level=1, index=1, count=1, size=3)["completion"]
+        v2 = digest_fields("Root?", level=1, index=1, count=1, size=3, spec_version=2)["completion"]
+        self.assertEqual(len(v1), 6)
+        self.assertEqual(v2, [*v1, self.E, self.C])
+
+    def test_spec_v2_with_three_inputs_and_none(self):
+        for count in (3, 0):
+            items = inputs()[: 2 + count]
+            spec = digest_spec(self.node(), items, task_id=TASK, cycle=1, slice_id=DIGEST, spec_version=2)
+            self.assertEqual(spec["spec_version"], 2)
+            self.assertEqual(spec["allowed_actions"], ["answer"])
+            self.assertEqual(spec["allowed_child_kinds"], [])
+            self.assertEqual(spec["completion"][-2:], [self.E, self.C])
+            self.assertEqual(len(spec["completion"]), 8)
+
+    def test_spec_v2_adds_e_and_c_to_a_v1_node_without_duplicates(self):
+        node = self.node()
+        node["completion"] = node["completion"][:6]
+        spec = digest_spec(node, inputs(), task_id=TASK, cycle=1, slice_id=DIGEST, spec_version=2)
+        self.assertEqual(spec["completion"][-2:], [self.E, self.C])
+        self.assertEqual(spec["completion"].count(self.E), 1)

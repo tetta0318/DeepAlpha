@@ -143,7 +143,7 @@ class FetchRun:
             response = self.fetcher.transport.get(url, self.headers, timeout=self.timeout,
                                                  deadline=self.deadline, max_bytes=limit)
             call["http_status"] = response.status
-            self.record.update(http_status=response.status, content_type=response.headers.get("content-type"))
+            self.record.update(http_status=response.status, content_type=(response.headers.get("content-type") or "")[:200] or None)
             return response
         except TransportError as exc:
             call["error"] = exc.code

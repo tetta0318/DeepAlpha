@@ -153,6 +153,11 @@ class TransportTests(unittest.TestCase):
     def test_bad_status_line_is_a_protocol_error(self):  # 6A-03 (f)
         self.assertEqual(self.code(Rig(serve=lambda c: c.sendall(b"garbage\r\n\r\n"))), "acquire_protocol_error")
 
+    def test_folded_header_becomes_one_line(self):
+        rig = Rig(serve=lambda c: c.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html;\r\n - forged: line\r\nContent-Length: 0\r\n\r\n"))
+        self.assertEqual(rig.get().headers["content-type"], "text/html; - forged: line")
+
     def test_body_over_limit_is_cut_and_flagged(self):  # 6A-03 (g)
         for size in (101, 100000):
             def big(conn, size=size):
