@@ -22,7 +22,7 @@ def publish_changes(directory: Path, task: dict, state: dict, decision: dict, re
     if task["schedule"]["mode"] != "continuous" or number < 2:
         return None
     previous = previous_refs(directory, number - 1)
-    old_path = previous["decision"]["path"]
+    old_path = previous["decision"]["path"].replace("decision.json", "decision.md")  # the readable form
     root = state["nodes"][state["tree"]["root_node_id"]]
     origin = state.get("origin") or {}
     side = {"cycle": number - 1, "slice_id": old_path.split("/")[3], "decision": previous["answer"],
