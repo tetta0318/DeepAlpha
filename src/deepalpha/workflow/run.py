@@ -15,6 +15,7 @@ from .acquire import cycle_fetcher
 from .advance import AdvanceError, advance_tree, show_tree
 from .catalog import check_sources
 from .cycle import cycle_phase
+from .evidence import fetch_counts
 from .report import close_cycle
 from .submit import submit_task
 
@@ -111,9 +112,12 @@ def _step_limit(directory, task_id, state, status, steps, errors):
             "attention": _attention(waiting, gleaner), "errors": errors}
 
 
-def _closed(task_id, report, steps):
-    return {"task_id": task_id, "status": "closed", "kind": report["kind"],
-            "report": report["path"], "report_sha256": report["sha256"], "steps": steps}
+def _closed(task_id, report, steps, state):
+    result = {"task_id": task_id, "status": "closed", "kind": report["kind"],
+              "report": report["path"], "report_sha256": report["sha256"], "steps": steps}
+    if state["single_cycle"]["version"] == 2:
+        result["retrieved"], result["unobtainable"] = fetch_counts(state)
+    return result
 
 
 def run_cycle(
@@ -135,7 +139,7 @@ def run_cycle(
     if registered:
         check_sources(InitialSubmission(directory), state, catalog)  # before any registration or call
     if state.get("single_cycle", {}).get("status") == "closed":
-        return _closed(task_id, close_cycle(data_dir, task_id), 0)
+        return _closed(task_id, close_cycle(data_dir, task_id), 0, state)
     if not registered:
         submit_task(data_dir, task_id, config=config, project_id=project_id, command=command,
                     kind="thought", purpose="single_cycle", catalog=catalog)
@@ -158,7 +162,7 @@ def run_cycle(
         state = _read(directory)
         status = state["tree"]["status"]
         if status in ("answered", "stopped"):
-            return _closed(task_id, close_cycle(data_dir, task_id), steps)
+            return _closed(task_id, close_cycle(data_dir, task_id), steps, state)
         if status in ("failed", "stalled"):
             raise RunError(f"The tree is {status}: {state['tree']['reason']}")
         after = _snapshot(state)

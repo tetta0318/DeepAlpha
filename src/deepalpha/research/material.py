@@ -1,4 +1,4 @@
-"""Render the result.md of an acquire node. Entry: render_material.
+"""Render the result.md of an acquire node. Entries: render_material, reason_text.
 
 Pure and deterministic; reads only the node record and fetch.json values. Standard library only.
 """
@@ -36,6 +36,13 @@ def _request(request):
     return f"search「{request['query']}」（{request['source']}）"
 
 
+def reason_text(reason: str) -> str:
+    """Return the fixed description of an acquisition reason code (ValueError for an unknown one)."""
+    if reason not in _REASONS:
+        raise ValueError(f"Unknown acquisition reason: {reason!r}")
+    return _REASONS[reason]
+
+
 def render_material(node: dict, fetch: dict, text: str | None = None) -> str:
     """Return result.md for an answered (text required) or failed acquire node.
 
@@ -49,11 +56,9 @@ def render_material(node: dict, fetch: dict, text: str | None = None) -> str:
     ]
     if node["status"] == "failed":
         reason = fetch["reason"]
-        if reason not in _REASONS:
-            raise ValueError(f"Unknown acquisition reason: {reason!r}")
         status = fetch["http_status"]
         lines = ["# 取得資料（取得できなかった）", "", *head, "- 状態：failed",
-                 f"- 理由：{reason}（{_REASONS[reason]}）",
+                 f"- 理由：{reason}（{reason_text(reason)}）",
                  f"- HTTP 状態：{'なし' if status is None else status}",
                  f"- 試行：{fetch['attempt']}回", "", "成果はない。この資料の内容を補って述べない。"]
         return "\n".join(lines) + "\n"
