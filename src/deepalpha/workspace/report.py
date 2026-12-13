@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .errors import check_cycle
+
 
 class ResultConflict(ValueError):
     """An existing immutable output has different content."""
@@ -37,6 +39,6 @@ def write_once(path: Path, data: bytes, *, verify_only=False) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def write_report(directory: Path, text: str, *, verify_only=False) -> str:
-    """Publish cycles/1/report.md once, or verify the existing file of a closed cycle."""
-    return write_once(directory / "cycles/1/report.md", text.encode("utf-8"), verify_only=verify_only)
+def write_report(directory: Path, text: str, *, verify_only=False, cycle: int = 1) -> str:
+    """Publish cycles/<n>/report.md once, or verify the existing file of a closed cycle."""
+    return write_once(directory / "cycles" / str(check_cycle(cycle)) / "report.md", text.encode("utf-8"), verify_only=verify_only)
