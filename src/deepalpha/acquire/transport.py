@@ -186,6 +186,7 @@ class HttpsTransport:
                         fields = {}
                         for key, value in response.getheaders():
                             key = key.lower()
+                            value = " ".join(value.split())  # a folded header must stay one line
                             fields[key] = fields[key] + ", " + value if key in fields else value
                         body = bytearray()
                         while len(body) <= max_bytes:

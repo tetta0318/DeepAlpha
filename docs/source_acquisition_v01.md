@@ -100,7 +100,7 @@
 | 名前 | 内容 |
 | --- | --- |
 | `Transport`（Protocol） | `get(url, headers, *, timeout, deadline, max_bytes) -> TransportResponse`。正規化済み URL への1回の GET だけを行い、リダイレクトをたどらない。`deadline` は `time.monotonic()` の絶対値。失敗は `TransportError(code)`。 |
-| `TransportResponse` | `status`（整数）、`headers`（小文字のキーの dict。同じ名前が複数なら `, ` で連結）、`body`（受信したままの bytes。最大 `max_bytes`）、`oversize`（受信本文が `max_bytes` を超えたら真）。 |
+| `TransportResponse` | `status`（整数）、`headers`（小文字のキーの dict。値の連続する空白と折り返しの改行は空白1つにする。同じ名前が複数なら `, ` で連結）、`body`（受信したままの bytes。最大 `max_bytes`）、`oversize`（受信本文が `max_bytes` を超えたら真）。 |
 | `HttpsTransport(*, resolver=None, connector=None, tls=None)` | 実際の通信（[通信の安全](#通信の安全)）。3つの引数は試験で差し替える。 |
 | `FixtureTransport(manifest_path)` | 固定資料の応答表から返す偽（[固定ウェブ資料](#固定ウェブ資料)）。通信しない。 |
 | `Clock`（Protocol） | `now() -> datetime`（UTC の時刻）、`sleep(seconds)`。既定は `SystemClock`、固定資料では `VirtualClock`。 |
@@ -270,7 +270,7 @@ v2 の一周では段階4の[回ごとの指示](single_cycle_v01.md#回ごと�
 | まとめノード（5B） | `answer` | `[]` | 5B の6文、E、C |
 | 調査の葉 | 3B のまま | 3B のまま | 3B のまま |
 
-いずれも10件以下・各500字以下になる（最大は根・まとめの9件）。前調査の回2以降に `spawn` を許すのは、検索→ページ取得→調査の順に少なくとも2回の判断が要るため（[U7](#未解決事項)）。
+いずれも10件以下・各500字以下になる（最大は根・まとめとまとめノードの8件）。前調査の回2以降に `spawn` を許すのは、検索→ページ取得→調査の順に少なくとも2回の判断が要るため（[U7](#未解決事項)）。
 
 ## 木での取得ノード
 
