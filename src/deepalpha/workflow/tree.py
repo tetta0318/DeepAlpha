@@ -3,20 +3,20 @@ Initialize a submitted root, apply collections and decisions, then prepare execu
 """
 
 from copy import deepcopy
-import hashlib
-import json
 import re
 from uuid import UUID
 
+from .inputs import input_sha256, item_level, resume_items, slice_inputs, slice_path
+
 
 TERMINAL = {"answered", "stopped", "failed", "abandoned", "stalled"}
+INPUT_LIMIT = 50
+__all__ = ["INPUT_LIMIT", "TERMINAL", "abandon_blocked", "apply_next", "collect_node", "executable",
+           "input_sha256", "item_level", "mark_submitted", "new_node", "new_tree", "prepare_slice",
+           "resume_items", "slice_id_used", "slice_path", "stall"]
 
 
-def _path(state, slice_id, name):
-    return f"cycles/{state['cycle']}/slices/{slice_id}/{name}.md"
-
-
-def _node(slice_id, kind, question, inputs, completion, parent=None, parent_slice=None, round_=None):
+def new_node(slice_id, kind, question, inputs, completion, parent=None, parent_slice=None, round_=None):
     return {
         "node_id": slice_id, "kind": kind, "question": question, "inputs": list(inputs),
         "completion": list(completion), "parent_node_id": parent, "parent_slice_id": parent_slice,
@@ -34,7 +34,7 @@ def new_tree(spec, cycle_state=None):
     if state["cycle"] != spec["cycle"] or "tree" in state:
         raise ValueError("Expected an uninitialized state for the root cycle.")
     root = spec["slice_id"]
-    node = _node(root, "thought", spec["question"], spec["child_inputs"], spec["completion"])
+    node = new_node(root, "thought", spec["question"], spec["child_inputs"], spec["completion"])
     node["status"] = "running"
     state.update(task_id=spec["task_id"], tree={"root_node_id": root, "status": "running", "reason": None},
                  nodes={root: node}, applied_decisions=[])
@@ -51,8 +51,13 @@ def _slice(state, slice_id):
     return next((s for s in state["slices"] if s["slice_id"] == slice_id), None)
 
 
+def slice_id_used(state, slice_id):
+    """Return whether a slice ID is already taken by a node or a slice record."""
+    return slice_id in state["nodes"] or _slice(state, slice_id) is not None
+
+
 def _finish(state, node, status, reason=None):
-    node.update(status=status, reason=reason, result_path=_path(state, node["slice_id"], "result"))
+    node.update(status=status, reason=reason, result_path=slice_path(state, node["slice_id"], "result"))
     if node["node_id"] == state["tree"]["root_node_id"]:
         state["tree"].update(status=status, reason=reason)
 
@@ -62,7 +67,7 @@ def executable(state, node_id):
     nodes = state["nodes"]
     node = nodes[node_id]
     if node["status"] == "waiting_children":
-        return all(nodes[c]["status"] in TERMINAL for c in node["children"])
+        return all(nodes[c]["status"] in TERMINAL for c in [*node["children"], *node.get("digests", [])])
     if node["status"] != "pending":
         return False
     current = _slice(state, node["slice_id"])
@@ -103,7 +108,7 @@ def _spawn(state, parent, plan):
         child_id = child["slice_id"]
         if child_id in nodes or child_id in additions or _slice(state, child_id):
             return "tree_slice_id_conflict"
-        node = _node(child_id, child["kind"], child["question"], child["inputs"],
+        node = new_node(child_id, child["kind"], child["question"], child["inputs"],
                      [child["expected_output"], child["completion_criteria"]],
                      parent["node_id"], plan["slice_id"], parent["round"])
         node.update(depends_on=deps, expected_output=child["expected_output"],
@@ -207,24 +212,6 @@ def abandon_blocked(state):
             return state
 
 
-def _input(path, role):
-    return {"path": path, "role": role, "label": path.rsplit("/", 1)[-1]}
-
-
-def _inputs(state, node, slice_id, current):
-    if current and node["status"] == "pending":
-        return deepcopy(current["inputs"])
-    inputs = []
-    if node["kind"] == "thought":
-        inputs.append({"path": _path(state, slice_id, "brief"), "role": "brief", "label": "目的・問いの資料"})
-    inputs.extend(_input(p, "attachment" if p.startswith("attachments/") else "material")
-                  for p in node["inputs"])
-    if node["status"] == "waiting_children":
-        inputs.append(_input(_path(state, node["slice_id"], "decision"), "material"))
-        inputs.extend(_input(state["nodes"][c]["result_path"], "child_result") for c in node["children"])
-    return inputs
-
-
 def prepare_slice(state, node_id, slice_id):
     """Reserve an executable slice with caller-supplied ID, freezing its ordered inputs."""
     if not executable(state, node_id):
@@ -239,10 +226,10 @@ def prepare_slice(state, node_id, slice_id):
             raise ValueError("A first slice must use the child ID from next.json.")
     elif slice_id in state["nodes"] or _slice(state, slice_id):
         raise ValueError("A retry or resumed round requires a fresh slice ID.")
-    inputs = _inputs(state, node, slice_id, current)
+    inputs = slice_inputs(state, node, slice_id, current)
     state = deepcopy(state)
     node = state["nodes"][node_id]
-    if len(inputs) > 50:
+    if len(inputs) > INPUT_LIMIT:
         _finish(state, node, "stalled", "input_limit")
         return state
     if node["status"] == "waiting_children":
@@ -267,8 +254,8 @@ def mark_submitted(state, slice_id):
     return state
 
 
-def input_sha256(inputs, digests):
-    """Hash the ordered path, role and file digest records as compact UTF-8 JSON."""
-    records = [{"path": i["path"], "role": i["role"], "sha256": digests[i["path"]]} for i in inputs]
-    data = json.dumps(records, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+def stall(state, node_id, reason):
+    """Mark a node stalled with a reason and result path; the tree too when it is the root."""
+    state = deepcopy(state)
+    _finish(state, state["nodes"][node_id], "stalled", reason)
+    return state
