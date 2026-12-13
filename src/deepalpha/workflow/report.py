@@ -9,6 +9,7 @@ from ..workspace import (
     save_state, task_directory, write_report,
 )
 from .changes import publish_changes
+from .review import format_utc
 from .outcome import outcome_record
 from .evidence import evidence_attachments
 from .report_acquired import acquired_view, page_labels, verify_records
@@ -56,8 +57,11 @@ def _evidence(workspace, state, labels, decision):
     return rows
 
 
-def close_cycle(data_dir: Path, task_id: str, cycle: int = 1) -> dict:
-    """Return {path, sha256, kind} for a verified report, including on repeated calls."""
+def close_cycle(data_dir: Path, task_id: str, cycle: int = 1, clock=None) -> dict:
+    """Return {path, sha256, kind} for a verified report, including on repeated calls.
+
+    ``clock`` (continuous tasks) gives the closing time stored in the outcome; the system time by default.
+    """
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
     number = cycle
@@ -83,7 +87,7 @@ def close_cycle(data_dir: Path, task_id: str, cycle: int = 1) -> dict:
             raise InvalidTaskRecord("cycle_evidence_unreachable")
         decision_path = f"cycles/{number}/slices/{root['slice_id']}/decision.md"
         acquired = acquired_view(directory, state, decision, fetches, labels) if version2 else None
-        text = render_report(task, decision, rows, decision_path, acquired, number)
+        text = render_report(task, decision, rows, decision_path, acquired, number, (state.get("origin") or {}).get("material"))
         closed = cycle["status"] == "closed"
         digest = write_report(directory, text, verify_only=closed, cycle=number)
         failpoint("report.written")
@@ -95,8 +99,10 @@ def close_cycle(data_dir: Path, task_id: str, cycle: int = 1) -> dict:
                 raise InvalidTaskRecord("The closed report differs from its record.")
         else:
             cycle.update(status="closed", report=report, **({"changes": changes} if changes else {}))
-            if task["schedule"]["mode"] == "count":  # the outcome is saved with the closing, in one replacement
-                state["outcome"] = outcome_record(directory, state, decision, report, task["schedule"]["max_cycles"])
+            if task["schedule"]["mode"] in ("count", "continuous"):  # saved with the closing, in one replacement
+                closed_at = format_utc(clock()) if clock else None
+                state["outcome"] = outcome_record(directory, state, decision, report, task["schedule"]["max_cycles"],
+                                                  closed_at, changes)
             save_state(directory, state)
             failpoint("report.closed")
         regenerate_index(directory, state)

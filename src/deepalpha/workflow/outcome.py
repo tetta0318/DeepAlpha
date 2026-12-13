@@ -9,7 +9,12 @@ from pathlib import Path
 
 
 def classify(decision: dict, number: int, max_cycles: int) -> tuple[str, str]:
-    """Return (task status, reason) for a terminal root decision, by the design table."""
+    """Return (task status, reason) for a terminal root decision, by the design table.
+
+    A continuous task (``max_cycles`` None) always waits for review after one report.
+    """
+    if max_cycles is None:
+        return "waiting_review", "review_scheduled"
     if decision["action"] == "stop":
         return "closed", "limited"
     if not decision["open_questions"]:
@@ -21,17 +26,21 @@ def _ref(directory: Path, path: str) -> dict:
     return {"path": path, "sha256": hashlib.sha256((directory / path).read_bytes()).hexdigest()}
 
 
-def outcome_record(directory: Path, state: dict, decision: dict, report: dict, max_cycles: int) -> dict:
+def outcome_record(directory: Path, state: dict, decision: dict, report: dict, max_cycles: int | None,
+                   closed_at: str | None = None, changes: dict | None = None) -> dict:
     """Return the outcome saved with the closed state: reason, judged slice, references and time."""
     number = state["cycle"]
     root = state["nodes"][state["tree"]["root_node_id"]]
     status, reason = classify(decision, number, max_cycles)
     base = f"cycles/{number}/slices/{root['slice_id']}"
     origin = state.get("origin")
-    return {
+    record = {
         "task_status": status, "reason": reason, "slice_id": root["slice_id"], "report": dict(report),
         "decision": _ref(directory, f"{base}/decision.json"),
         "result": {"path": root["result_path"], "sha256": root["result_sha256"]},
-        "closed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "closed_at": closed_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "handed_from": origin["previous"] if origin else None,
     }
+    if changes:
+        record["changes"] = dict(changes)
+    return record

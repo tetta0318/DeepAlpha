@@ -1,6 +1,6 @@
-"""Run a counted task cycle by cycle: judge each outcome, reserve the next root and open the next cycle.
+"""Run a counted or continuous task cycle by cycle: judge each outcome, reserve the next root and open the next cycle.
 
-Public: run_counted. Verifies the saved config, catalog and reports before going on. Holds .ops.lock only around state changes (never while waiting); depends on run,
+Public: run_counted, run_continuous (one closed cycle per call, then waiting_review). Verifies the saved config, catalog and reports before going on. Holds .ops.lock only around state changes (never while waiting); depends on run,
 handoff and workspace.ops.
 """
 
@@ -17,6 +17,7 @@ from ..workspace import (
 from .catalog import check_sources
 from .handoff import prepare_cycle_inputs
 from .report import close_cycle
+from .review import due_time, open_review_cycle, periodic_review, review_hours, utc_now
 from .run import RunError, run_cycle_at
 
 MAX_COUNT = 3
@@ -58,14 +59,19 @@ def _enter(data_dir, task_id, directory, target):
         return ops
 
 
-def _settle(directory, number):
-    """Move the task state after cycle ``number`` closed, from the outcome saved with the closing."""
+def _settle(directory, number, hours=None):
+    """Move the task state after cycle ``number`` closed, from the outcome saved with the closing.
+
+    A continuous task (``hours``) also schedules its next review at the closing time plus ``hours``.
+    """
     with lock_ops(directory):
         ops = load_ops(directory)
         if ops["last_closed_cycle"] is not None and ops["last_closed_cycle"] >= number:
             return ops
         outcome = _state(directory, number)["outcome"]
         ops.update(status=outcome["task_status"], reason=outcome["reason"], last_closed_cycle=number)
+        if hours is not None:
+            ops["next_review_at"] = due_time(outcome["closed_at"], hours)
         save_ops(directory, ops)
         failpoint("ops.closed")
         return ops
@@ -151,3 +157,74 @@ def run_counted(
         if done or left <= 0:
             return {"task_id": task_id, "status": "closed" if done else "step_limit", "steps": total,
                     **_report_fields(directory, number)}
+
+
+def _waiting(data_dir, task_id, directory, ops, clock):
+    """Report a waiting task again: the published report is verified, nothing is read or started."""
+    number = ops["last_closed_cycle"]
+    close_cycle(data_dir, task_id, number, clock)
+    return {"task_id": task_id, "status": "waiting_review", "steps": 0, **_report_fields(directory, number),
+            "reason": ops["reason"], "next_review_at": ops["next_review_at"]}
+
+
+def _begin(data_dir, task_id, directory, target, catalog, clock):
+    """Open the cycle that starts now (a pending source, a probe, or the first cycle) and return ops."""
+    _check_start(directory, target, catalog)
+    opened = open_review_cycle(data_dir, task_id, target=target, clock=clock)
+    with lock_ops(directory):
+        ops = opened or load_ops(directory)
+        if opened is None:
+            if ops is not None and ops["status"] not in ("ready", "active", "failed"):
+                raise SubmissionError("The saved transition differs from the closed cycle.", code="cycle_transition_conflict")
+            ops = ops or new_ops()
+            ops.update(status="active" if ops["status"] == "ready" else ops["status"], target=target)
+            save_ops(directory, ops)
+        return ops
+
+
+def run_continuous(
+    data_dir: Path, task_id: str, *, config: Path | None = None, project_id: str | None = None,
+    command: str = "gleaner", max_steps: int = 120, poll_seconds: float = 5.0, sleep=time.sleep,
+    catalog: bytes | None = None, fetcher=None, clock=utc_now,
+) -> dict:
+    """Advance a continuous task by at most one cycle; a waiting task starts with the review judgment."""
+    if not isinstance(max_steps, int) or max_steps < 1:
+        raise ValueError("The step limit must be a positive integer.")
+    if not 0 < poll_seconds < math.inf:
+        raise ValueError("The poll interval must be a positive finite number of seconds.")
+    task = load_task(data_dir, task_id)
+    if task["schedule"]["mode"] != "continuous":
+        raise SubmissionError("A continuous run requires a continuous task.")
+    directory = task_directory(data_dir, task_id)
+    config_, project, target = _target(directory, config, project_id)
+    ops = load_ops(directory)
+    status = (ops or {}).get("status")
+    if status == "stopped":
+        return {"task_id": task_id, "status": "stopped", "cycle": ops["current_cycle"], "reason": ops["reason"], "steps": 0}
+    if status == "waiting_review" and ops["transition"] is None:
+        verdict = periodic_review(data_dir, task_id, clock=clock, fetcher=fetcher)
+        if verdict["result"] in ("not_due", "no_change", "probe_failed"):
+            return _waiting(data_dir, task_id, directory, load_ops(directory), clock)
+    if status in (None, "ready", "waiting_review"):
+        ops = _begin(data_dir, task_id, directory, target, catalog, clock)
+    else:
+        _check_start(directory, target, catalog)
+    number = ops["current_cycle"]
+    state = _state(directory, number)
+    root = task_id if number == 1 else state["origin"]["root_slice_id"]
+    shared = catalog if catalog is not None or number == 1 else InitialSubmission(directory, cycle=number).read_catalog()
+    try:
+        result = run_cycle_at(data_dir, task_id, number, root, config=config_, project_id=project, command=command,
+                              max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep, catalog=shared,
+                              fetcher=fetcher, clock=clock)
+    except RunError as exc:
+        with lock_ops(directory):
+            ops = load_ops(directory)
+            ops.update(status="failed", reason=str(exc))
+            save_ops(directory, ops)
+        raise
+    if result["status"] != "closed":
+        return {**result, "cycle": number, "reason": None}
+    ops = _settle(directory, number, review_hours(task))
+    return {"task_id": task_id, "status": "waiting_review", "steps": result["steps"], **_report_fields(directory, number),
+            "next_review_at": ops["next_review_at"]}

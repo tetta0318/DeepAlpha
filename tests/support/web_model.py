@@ -75,7 +75,7 @@ def web_model(case):
             page = acquired[0]
             return None, (), "\n".join(_figure_lines(_body(texts[page]))), None, page
         if root and node["round"] == 1:
-            return "spawn", [("thought", "背景の確認", None)], "", None
+            return "spawn", [("thought", "背景の確認", tuple(range(1, 1 + len(node["inputs"]))) or None)], "", None
         if root and node["round"] == 2:
             facts = [l for i in slices for l in _figure_lines(texts[i])]
             return "spawn", [("thought", f"確認：{line}", slices[0]) for line in facts], "", None

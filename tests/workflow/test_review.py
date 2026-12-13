@@ -287,7 +287,8 @@ class FirstCycleTests(ReviewBase):
         origin = state["origin"]
         base = f"cycles/1/slices/{self.task}/review-source.md"
         self.assertEqual((origin["trigger"], origin["previous"], origin["handoff"], origin["material"]),
-                         ("new_information", None, None, {"path": base, "sha256": sha, "bytes": 5}))
+                         ("new_information", None, None, {"path": base, "sha256": sha, "bytes": 5, "kind": "watch",
+                                          "name": "watch.md", "received_at": "2026-05-01T09:00:00Z"}))
         self.assertEqual((self.directory / base).read_bytes(), "版A\n".encode())
         task = {**load_task(self.data, self.task), "task_id": self.task}
         spec = thought_root_spec(task, self.task, state)
@@ -362,7 +363,8 @@ class LaterCycleTests(TestCase):
         text = self.source.read_bytes()
         sha = hashlib.sha256(text).hexdigest()
         self.assertEqual(origin["material"], {"path": f"cycles/2/slices/{root}/review-source.md", "sha256": sha,
-                                              "bytes": len(text)})
+                                              "bytes": len(text), "kind": "manual", "name": "new.md",
+                                              "received_at": "2026-05-01T09:00:00Z"})
         self.assertEqual((origin["trigger"], origin["handoff"]["path"]), ("new_information", f"cycles/2/slices/{root}/handoff.md"))
         self.assertEqual((self.directory / f"review/sources/{sha}.md").read_bytes(), text)
         loaded = {**load_task(data, task), "task_id": task}

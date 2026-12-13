@@ -201,7 +201,7 @@ class CycleTests(TestCase):
 
     def test_reservation_limits(self):
         for count, repeat, allowed in [(0, "once", False), (1, "once", True), (38, "once", True),
-                                       (39, "once", False), (1, "continuous", False)]:
+                                       (39, "once", False), (1, "continuous", True), (36, "continuous", False)]:
             with self.subTest(count=count, repeat=repeat):
                 self.task([FIXTURE] * count, repeat=repeat)
                 if allowed:

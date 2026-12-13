@@ -15,13 +15,13 @@ from .advance import AdvanceError, advance_tree, show_tree
 from .collect import collect_task
 from .report import close_cycle
 from .review import open_review_cycle, periodic_review, request_review
-from .multi_cycle import run_counted
+from .multi_cycle import run_continuous, run_counted
 from .run import RunError, run_cycle, run_cycle_at
 from .sources_check import check_catalog
 from .submit import submit_task
 
 __all__ = [
-    "AdvanceError", "request_review", "periodic_review", "open_review_cycle",     "RunError", "verify_fetch", "check_catalog", "run_cycle", "run_cycle_at", "run_counted", "run_task", "close_cycle", "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
+    "AdvanceError", "request_review", "periodic_review", "open_review_cycle",     "RunError", "verify_fetch", "check_catalog", "run_cycle", "run_cycle_at", "run_counted", "run_continuous", "run_task", "close_cycle", "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
     "InvalidTaskRecord", "GleanerError", "SubmissionError", "collect_task", "create_task", "show_task", "submit_task",
 ]
 
@@ -95,9 +95,15 @@ def create_task(
     return task_id
 
 
-def run_task(data_dir: Path, task_id: str, **options) -> dict:
-    """Run a one-time task as a single cycle and a counted task cycle by cycle (the CLI entry)."""
-    if load_task(data_dir, task_id).get("schedule", {}).get("mode") == "count":
+def run_task(data_dir: Path, task_id: str, *, clock=None, **options) -> dict:
+    """Run a one-time task as a single cycle, a counted task cycle by cycle and a continuous task one cycle per call.
+
+    ``clock`` (a callable returning an aware datetime) is used by a continuous task only.
+    """
+    mode = load_task(data_dir, task_id).get("schedule", {}).get("mode")
+    if mode == "continuous":
+        return run_continuous(data_dir, task_id, **options, **({} if clock is None else {"clock": clock}))
+    if mode == "count":
         return run_counted(data_dir, task_id, **options)
     return run_cycle(data_dir, task_id, **options)
 

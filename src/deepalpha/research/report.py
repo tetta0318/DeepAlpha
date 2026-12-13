@@ -86,7 +86,10 @@ def _failed_lines(failed):
     return lines or ["なし"]
 
 
-def render_report(task, decision, evidence, decision_path, acquired=None, cycle=1):
+_ORIGINS = {"watch": "監視ファイル", "manual": "手動で渡された資料"}
+
+
+def render_report(task, decision, evidence, decision_path, acquired=None, cycle=1, material=None):
     """Render LF-terminated text. Evidence rows contain note, links (label, path), and status.
 
     ``acquired`` is None for a version 1 cycle (the text is then the stage 4 report); for version 2 it holds
@@ -117,6 +120,11 @@ def render_report(task, decision, evidence, decision_path, acquired=None, cycle=
                       "", "## 取得できなかった資料", "", *_failed_lines(acquired["failed"])])
     lines.extend(["", "## 未確認点", ""])
     lines.extend([f"- {q}" for q in decision["open_questions"]] or ["なし"])
+    if material:
+        lines.extend(["", "## 今周の不変コピーと由来", "", "- 不変コピー: " + _link(material.get("name") or material["path"], material["path"], cycle)
+                      + f" — SHA-256 {material['sha256']}",
+                      f"- 由来: {_ORIGINS.get(material.get('kind'), '不明')}（元の名前 {_flat(material.get('name') or '不明')}）",
+                      f"- 受領時刻: {material.get('received_at') or '不明'}"])
     lines.extend(["", "## 記録", "", "- " + _link(task["request"].splitlines()[0][:120], decision_path, cycle),
                   "- [tree.md](tree.md)", ""])
     return "\n".join(lines).replace("\r\n", "\n").replace("\r", "\n")
