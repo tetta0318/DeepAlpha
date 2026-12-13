@@ -1,0 +1,78 @@
+{
+ "fixture_version": 1,
+ "start": "2026-06-01T00:00:00Z",
+ "responses": {
+  "https://www.hoshigawa.example.org/robots.txt": {
+   "status": 200,
+   "headers": {
+    "Content-Type": "text/plain"
+   },
+   "body_text": "User-agent: *\nAllow: /\n",
+   "error": null
+  },
+  "https://lib.hoshigawa.example.net/robots.txt": {
+   "status": 200,
+   "headers": {
+    "Content-Type": "text/plain"
+   },
+   "body_text": "User-agent: *\nDisallow: /private/\n",
+   "error": null
+  },
+  "https://council.hoshigawa.example.com/robots.txt": {
+   "status": 200,
+   "headers": {
+    "Content-Type": "text/plain"
+   },
+   "body_text": "User-agent: *\nDisallow: /\n",
+   "error": null
+  },
+  "https://www.hoshigawa.example.org/": {
+   "status": 200,
+   "headers": {
+    "Content-Type": "text/html; charset=utf-8"
+   },
+   "body_file": "pages/city-home.html",
+   "error": null
+  },
+  "https://lib.hoshigawa.example.net/": {
+   "status": 200,
+   "headers": {
+    "Content-Type": "text/html; charset=utf-8"
+   },
+   "body_file": "pages/library-home.html",
+   "error": null
+  },
+  "https://www.hoshigawa.example.org/search?q=%E6%98%9F%E5%B7%9D%E5%B8%82%E7%AB%8B%E5%9B%B3%E6%9B%B8%E9%A4%A8%E3%81%AE%E5%A4%9C%E9%96%93%E9%96%8B%E9%A4%A8%E3%81%AE%E8%A9%A6%E8%A1%8C%E7%B5%90%E6%9E%9C%E3%81%AF": {
+   "status": 200,
+   "headers": {
+    "Content-Type": "text/html; charset=utf-8"
+   },
+   "body_file": "pages/search.html",
+   "error": null
+  },
+  "https://www.hoshigawa.example.org/reports/night-trial.html": {
+   "status": 200,
+   "headers": {
+    "Content-Type": "text/html; charset=utf-8"
+   },
+   "body_file": "pages/night-trial.html",
+   "error": null
+  },
+  "https://lib.hoshigawa.example.net/files/survey.pdf": {
+   "status": 200,
+   "headers": {
+    "Content-Type": "application/pdf"
+   },
+   "body_file": "pages/survey.pdf",
+   "error": null
+  },
+  "https://www.hoshigawa.example.org/reports/archive-2019.html": {
+   "status": 404,
+   "headers": {
+    "Content-Type": "text/html"
+   },
+   "body_text": "",
+   "error": null
+  }
+ }
+}

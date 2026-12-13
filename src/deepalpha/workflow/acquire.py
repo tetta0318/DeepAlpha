@@ -26,15 +26,18 @@ MAX_PER_ADVANCE = 4
 _TERMINAL = ("answered", "failed")
 
 
+def web_environment():
+    """Return (transport, clock): the fixture web when DEEPALPHA_WEB_FIXTURE is set, else the real ones."""
+    fixture = os.environ.get("DEEPALPHA_WEB_FIXTURE")
+    return (FixtureTransport(fixture), VirtualClock(fixture)) if fixture else (HttpsTransport(), SystemClock())
+
+
 def cycle_fetcher(directory, state, catalog=None):
     """Return the Fetcher of a version 2 cycle (fixture web when DEEPALPHA_WEB_FIXTURE is set), or None."""
     catalog = catalog or load_catalog(directory, state)
     if catalog is None:
         return None
-    fixture = os.environ.get("DEEPALPHA_WEB_FIXTURE")
-    transport, clock = (FixtureTransport(fixture), VirtualClock(fixture)) if fixture else (
-        HttpsTransport(), SystemClock())
-    return Fetcher(catalog, transport, clock, HostRecords(directory))
+    return Fetcher(catalog, *web_environment(), HostRecords(directory))
 
 
 def request_sha256(request):
