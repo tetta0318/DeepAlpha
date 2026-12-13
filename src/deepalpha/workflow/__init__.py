@@ -90,7 +90,10 @@ def show_task(data_dir: Path, task_id: str) -> dict[str, object]:
     ops = load_ops(task_directory(data_dir, task_id))
     if ops is not None:  # a managed task adds its operating state; one-cycle tasks have no ops.json
         report = None if ops["last_closed_cycle"] is None else f"cycles/{ops['last_closed_cycle']}/report.md"
+        changes = None if report is None else f"cycles/{ops['last_closed_cycle']}/changes.md"
         record.update(cycle=ops["current_cycle"], ops_status=ops["status"], reason=ops["reason"],
-                      latest_report=report, next_review_at=ops["next_review_at"],
+                      latest_report=report,
+                      latest_changes=changes if changes and (task_directory(data_dir, task_id) / changes).is_file() else None,
+                      next_review_at=ops["next_review_at"],
                       pending_source=ops["pending_source"] is not None)
     return record

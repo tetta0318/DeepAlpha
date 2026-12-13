@@ -1,4 +1,4 @@
-"""Publish immutable cycle output files. write_report stores or verifies the single-cycle report."""
+"""Publish immutable cycle output files. write_report and write_changes store or verify one file each."""
 
 import hashlib
 import os
@@ -42,3 +42,10 @@ def write_once(path: Path, data: bytes, *, verify_only=False) -> str:
 def write_report(directory: Path, text: str, *, verify_only=False, cycle: int = 1) -> str:
     """Publish cycles/<n>/report.md once, or verify the existing file of a closed cycle."""
     return write_once(directory / "cycles" / str(check_cycle(cycle)) / "report.md", text.encode("utf-8"), verify_only=verify_only)
+
+
+def write_changes(directory: Path, text: str, *, verify_only=False, cycle: int) -> str:
+    """Publish cycles/<n>/changes.md once (n >= 2), or verify the existing file of a closed cycle."""
+    if check_cycle(cycle) < 2:
+        raise ValueError("Only a cycle after the first has a changes file.")
+    return write_once(directory / "cycles" / str(cycle) / "changes.md", text.encode("utf-8"), verify_only=verify_only)
