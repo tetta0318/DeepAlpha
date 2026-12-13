@@ -1,4 +1,4 @@
-"""Slice specs, thought briefs and decisions. Depends on the standard library only.
+"""Slice specs, thought briefs and decisions, plus source catalog and request validation. Depends on the standard library only.
 
 Other packages import the entries listed in __all__ from here.
 """
@@ -8,10 +8,14 @@ from .cycle import cycle_spec
 from .decision import DecisionError, parse_decision
 from .report import render_report
 from .record import plan_next, render_decision_record
+from .sources import (
+    CatalogError, SourceRequestError, is_search_endpoint, match_source, normalize_url, parse_catalog, resolve_request,
+)
 from .spec import SliceSpecError, child_spec, resume_spec, root_research_spec, root_thought_spec, validate_spec
 
 __all__ = [
     "DecisionError", "SliceSpecError", "child_spec", "cycle_spec", "resume_spec", "parse_decision", "plan_next", "render_brief",
     "render_report", "render_decision_record", "root_research_spec", "root_thought_spec", "thought_goal",
-    "validate_spec",
+    "validate_spec", "CatalogError", "SourceRequestError", "is_search_endpoint", "match_source",
+    "normalize_url", "parse_catalog", "resolve_request",
 ]

@@ -1,0 +1,16 @@
+{
+  "catalog_version": 1,
+  "user_agent": "DeepAlpha/0.1 (+mailto:ops@example.invalid)",
+  "pdf_command": null,
+  "entries": [
+    {
+      "id": "reports",
+      "description": "架空の調査報告書アーカイブ",
+      "domains": ["reports.example.org"],
+      "search": "https://reports.example.org/search?q={query}",
+      "seeds": ["https://reports.example.org/"],
+      "terms": "記入例。運用時は利用規約と robots.txt を確認した日付と要点を記録する。",
+      "min_interval_seconds": 5
+    }
+  ]
+}
