@@ -1,4 +1,4 @@
-"""Files of one fetch (cycles/1/fetches/<id>/) and per-host records (sources/hosts/<host>.json).
+"""Files of one fetch (cycles/<n>/fetches/<id>/) and per-host records (sources/hosts/<host>.json).
 
 Public: FetchFiles (mixed into InitialSubmission), HostRecords. Standard library only; the package
 ``__init__`` is the import point for other packages.
@@ -21,6 +21,7 @@ class FetchFiles:
     """Resolve, write once or replace, read and remove the five files of a fetch."""
 
     directory: Path
+    cycle_number: int
 
     def fetch_file(self, fetch_id: str, name: str) -> Path:
         try:
@@ -30,7 +31,7 @@ class FetchFiles:
         if not valid or name not in FETCH_FILES:
             raise InvalidTaskRecord("Invalid fetch file reference.")
         base = self.directory.resolve()
-        path = base / "cycles" / "1" / "fetches" / fetch_id / name
+        path = base / "cycles" / str(self.cycle_number) / "fetches" / fetch_id / name
         if path.resolve() != path:
             raise InvalidTaskRecord("Invalid linked fetch file reference.")
         return path

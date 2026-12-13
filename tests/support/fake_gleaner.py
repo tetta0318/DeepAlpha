@@ -5,6 +5,8 @@ faults.json is a list of {"command": "enqueue"|"status", "kind": ..., "slice": i
 Kinds: fail_before_store and conflict (enqueue), lost_response (enqueue, stored then no
 answer), fail (status), omit (status, hides the row of "slice"). scheduler.json is merged
 into the status response; status/<slice-id> rows may carry attempts, retry_at, and so on.
+A key is deepalpha:<task>:<cycle>:<slice>; the lock checked is that of (task, cycle) (status: LOCK_TASK
+and LOCK_CYCLE, default 1).
 """
 
 import fcntl
@@ -19,8 +21,8 @@ class Exit(Exception):
         self.code, self.payload = code, payload
 
 
-def assert_locked(root, task):
-    with (root / "data/tasks" / task / "cycles/1/.submit.lock").open("a") as lock:
+def assert_locked(root, task, cycle="1"):
+    with (root / "data/tasks" / task / "cycles" / cycle / ".submit.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -68,7 +70,7 @@ def run(root, command):
     if command == "enqueue":
         request = json.loads(Path(sys.argv[5]).read_text())
         key = request["idempotency_key"]
-        assert_locked(root, key.split(":")[1])
+        assert_locked(root, key.split(":")[1], key.split(":")[2])
         fault = take_fault(root, "enqueue", key.split(":")[-1])
         duplicate = key in jobs
         if fault == "fail_before_store":
@@ -87,7 +89,7 @@ def run(root, command):
         return {"duplicate": duplicate, "task_id": key.split(":")[-1].replace("-", ""),
                 "project_id": request["project_id"], "workload": "document-synthesis v1"}
     assert command == "status"
-    assert_locked(root, os.environ["LOCK_TASK"])
+    assert_locked(root, os.environ["LOCK_TASK"], os.environ.get("LOCK_CYCLE", "1"))
     if take_fault(root, "status") == "fail":
         log(root, command="status", result="failed")
         raise Exit(1)

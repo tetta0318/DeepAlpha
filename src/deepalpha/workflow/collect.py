@@ -12,24 +12,24 @@ from .thought import collect_decision
 
 
 def _source_mapping(
-    task_id: str, slice_id: str, attachments: object, sources: object
+    task_id: str, slice_id: str, attachments: object, sources: object, cycle: int = 1
 ) -> dict[str, str]:
     if not isinstance(attachments, list) or not isinstance(sources, list) or len(attachments) != len(sources):
         raise InvalidTaskRecord("Saved submission sources do not match task attachments.")
     mapping = {}
     for attachment, source in zip(attachments, sources):
         path = attachment.get("path") if isinstance(attachment, dict) else None
-        if not isinstance(path, str) or source != f"deepalpha/{task_id}/1/{slice_id}/{path}":
+        if not isinstance(path, str) or source != f"deepalpha/{task_id}/{cycle}/{slice_id}/{path}":
             raise InvalidTaskRecord("Saved submission source does not match a task attachment.")
         mapping[source] = path
     return mapping
 
 
-def collect_task(data_dir: Path, task_id: str, *, command: str = "gleaner") -> dict[str, object]:
+def collect_task(data_dir: Path, task_id: str, *, command: str = "gleaner", cycle: int = 1) -> dict[str, object]:
     task = load_task(data_dir, task_id)
     if task.get("cycle") != 1:
         raise InvalidTaskRecord("The task has no initial research submission.")
-    with lock_initial_submission(data_dir, task_id) as workspace:
+    with lock_initial_submission(data_dir, task_id, cycle) as workspace:
         load_catalog(workspace.directory, workspace.cycle_state())  # verify before any Gleaner call
         return collect_slice(workspace, task, command)
 
@@ -41,9 +41,13 @@ def collect_slice(workspace, task, command, status=None):
     GleanerError that query produced for this task); None queries Gleaner here.
     """
     task_id = task["task_id"]
+    cycle = workspace.cycle_number
     saved = workspace.load()
     if saved is None or saved.get("gleaner_task_id") is None:
         raise InvalidTaskRecord("Gleaner task ID has not been confirmed.")
+    key = saved.get("idempotency_key")  # absent only in hand-written fixtures; staged sources are checked below
+    if key is not None and not str(key).startswith(f"deepalpha:{task_id}:{cycle}:"):
+        raise InvalidTaskRecord("Saved submission belongs to another cycle.")
     submitted = saved.get("submission")
     config = saved.get("gleaner_config")
     config_digest = saved.get("gleaner_config_sha256")
@@ -62,7 +66,7 @@ def collect_slice(workspace, task, command, status=None):
         status = document_status(command, Path(config), config_digest, gleaner_task_id, project_id)
     result_summary = {
         "task_id": task_id,
-        "cycle": 1,
+        "cycle": cycle,
         "slice_id": slice_id,
         "gleaner_task_id": gleaner_task_id,
         **status,
@@ -96,7 +100,7 @@ def collect_slice(workspace, task, command, status=None):
         if workspace.slice_id is None and spec != thought_root_spec(task, slice_id, workspace.cycle_state()):
             raise InvalidTaskRecord("Saved thought spec does not match the root submission.")
         inputs = spec["inputs"]
-    mapping = _source_mapping(task_id, saved.get("source_slice_id", slice_id), inputs, payload.get("sources"))
+    mapping = _source_mapping(task_id, saved.get("source_slice_id", slice_id), inputs, payload.get("sources"), cycle)
     result, artifact = document_result(Path(config), config_digest, gleaner_task_id, payload)
     if kind == "thought":
         catalog = load_catalog(workspace.directory, workspace.cycle_state()) if spec["spec_version"] == 2 else None

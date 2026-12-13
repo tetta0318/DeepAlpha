@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import re
 from tempfile import NamedTemporaryFile
 
+from .errors import check_cycle
 from .report import ResultConflict, write_once
 
 _KIND = {"research": "調査", "thought": "思考", "acquire": "取得"}
@@ -25,7 +26,7 @@ class InvalidTreeRecord(ValueError):
 @contextmanager
 def lock_tree(directory: Path, cycle: int) -> Iterator[Path]:
     """Hold the per-cycle lock shared with the initial submission and yield the task directory."""
-    cycle_dir = directory / "cycles" / str(cycle)
+    cycle_dir = directory / "cycles" / str(check_cycle(cycle))
     cycle_dir.mkdir(parents=True, exist_ok=True)
     with (cycle_dir / ".submit.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -265,11 +266,12 @@ def _context(directory: Path, state: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def regenerate_index(directory: Path, state: dict) -> None:
+def regenerate_index(directory: Path, state: dict, *, update_context: bool = True) -> None:
     """Rebuild summaries/, tree.md and context.md from the state and immutable files.
 
     The same state and files give the same bytes. Callers run this after save_state
-    and need not roll the state back when it fails.
+    and need not roll the state back when it fails. With update_context=False (a past cycle)
+    the task-level context.md is left pointing at the cycle it already describes.
     """
     cycle = state["cycle"]
     base = directory / "cycles" / str(cycle)
@@ -280,4 +282,5 @@ def regenerate_index(directory: Path, state: dict) -> None:
     lines = ["# 問いの木", ""]
     _outline(state, state["tree"]["root_node_id"], 0, lines)
     _replace_bytes(base / "tree.md", ("\n".join(lines) + "\n").encode("utf-8"))
-    _replace_bytes(directory / "context.md", _context(directory, state).encode("utf-8"))
+    if update_context:
+        _replace_bytes(directory / "context.md", _context(directory, state).encode("utf-8"))

@@ -39,14 +39,14 @@ def _error(stage: str, slice_id: str, exc: GleanerError) -> dict:
             "transient": exc.transient, "message": str(exc)}
 
 
-def _open_tree(directory, task):
-    workspace = InitialSubmission(directory)
+def _open_tree(directory, task, number=1):
+    workspace = InitialSubmission(directory, cycle=number)
     root = workspace.load()
     if not root or root.get("kind") != "thought" or not root.get("gleaner_task_id"):
         raise InvalidTaskRecord("Register the root with submit --kind thought first.")
     cycle = workspace.cycle_state()
     if "tree" in cycle:
-        return root, load_state(directory, 1)
+        return root, load_state(directory, number)
 
     sid = root["slice_id"]
     spec = thought_root_spec(task, sid, cycle)
@@ -78,11 +78,11 @@ def _target(root):
     return target
 
 
-def _workspace(directory, root, sid):
-    return InitialSubmission(directory, None if sid == root["slice_id"] else sid)
+def _workspace(directory, root, sid, cycle=1):
+    return InitialSubmission(directory, None if sid == root["slice_id"] else sid, cycle)
 
 
-def _batch_statuses(directory, root, pending, command):
+def _batch_statuses(directory, root, pending, command, cycle=1):
     """Query Gleaner once for every slice that still needs it; keep the scheduler record."""
     ids = [entry["gleaner_task_id"] for entry in pending]
     try:
@@ -91,21 +91,21 @@ def _batch_statuses(directory, root, pending, command):
             root["submission"]["project_id"], ids)
     except GleanerError as exc:
         return {task_id: exc for task_id in ids}
-    InitialSubmission(directory).save_gleaner_status(answer["scheduler"])
+    InitialSubmission(directory, cycle=cycle).save_gleaner_status(answer["scheduler"])
     return answer["tasks"]
 
 
 def _collect(directory, task, root, state, command):
     submitted = [e for e in state["slices"] if e["status"] == "submitted"]
-    records = {e["slice_id"]: _workspace(directory, root, e["slice_id"]).load_collection() for e in submitted}
+    records = {e["slice_id"]: _workspace(directory, root, e["slice_id"], state["cycle"]).load_collection() for e in submitted}
     pending = [e for e in submitted
                if not records[e["slice_id"]] or records[e["slice_id"]]["status"] not in _TERMINAL]
-    statuses = _batch_statuses(directory, root, pending, command) if pending else {}
+    statuses = _batch_statuses(directory, root, pending, command, state["cycle"]) if pending else {}
     collections = {}
     errors = []
     for entry in submitted:
         sid = entry["slice_id"]
-        workspace = _workspace(directory, root, sid)
+        workspace = _workspace(directory, root, sid, state["cycle"])
         record = records[sid]
         if entry in pending:
             try:
@@ -126,7 +126,7 @@ def _collect(directory, task, root, state, command):
 def _take_results(directory, state, collections):
     for sid, record in collections.items():
         if record.get("kind") == "thought" and record["status"] == "completed":
-            plan = InitialSubmission(directory).read_slice_file(sid, "next.json")
+            plan = InitialSubmission(directory, cycle=state["cycle"]).read_slice_file(sid, "next.json")
             if "single_cycle" in state:
                 updated = apply_cycle_decision(directory, state, plan, record)
             else:
@@ -145,7 +145,7 @@ def _take_results(directory, state, collections):
         facts = {}
         if node["status"] in ("stopped", "answered"):
             if node["kind"] == "thought":
-                decision = InitialSubmission(directory).read_slice_file(
+                decision = InitialSubmission(directory, cycle=state["cycle"]).read_slice_file(
                     sid, "decision.json")["decision"]
                 facts = {**decision, "evidence": [e["source"] for e in decision["evidence"]]}
             else:
@@ -194,20 +194,20 @@ def _prepare(directory, task, root, state, node_id, catalog=None):
         failpoint("advance.result_written")
     else:
         entry = state["slices"][-1]
-        workspace = InitialSubmission(directory, sid)
+        workspace = InitialSubmission(directory, sid, state["cycle"])
         source_id = None
         version = spec_version(state)
         if node["attempt"] > 1:
             source_id = previous["slice_id"]
             spec = {**workspace.read_slice_file(source_id, "spec.json"), "slice_id": sid}
         elif "digest_of" in node:
-            spec = digest_spec(node, entry["inputs"], task_id=task["task_id"], cycle=1, slice_id=sid,
+            spec = digest_spec(node, entry["inputs"], task_id=task["task_id"], cycle=state["cycle"], slice_id=sid,
                                spec_version=version)
         elif node["round"] > 1:
-            spec = resume_spec(node, entry["inputs"], task_id=task["task_id"], cycle=1, slice_id=sid,
+            spec = resume_spec(node, entry["inputs"], task_id=task["task_id"], cycle=state["cycle"], slice_id=sid,
                                spec_version=version)
         else:
-            spec = child_spec(node, task_id=task["task_id"], cycle=1, spec_version=version)
+            spec = child_spec(node, task_id=task["task_id"], cycle=state["cycle"], spec_version=version)
         if "single_cycle" in state and source_id is None and "digest_of" not in node:
             spec = round_spec(spec, cycle_role(state, node), task)
         record, metrics = prepare_submission(workspace, task, spec, _target(root),
@@ -231,7 +231,7 @@ def _register(directory, state, command):
         if entry["status"] != "prepared":
             continue
         sid = entry["slice_id"]
-        workspace = InitialSubmission(directory, sid)
+        workspace = InitialSubmission(directory, sid, state["cycle"])
         record = workspace.load()
         try:
             external_id, _ = register_submission(record, command)
@@ -250,7 +250,7 @@ def _register(directory, state, command):
     return state, registered, errors
 
 
-def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner", fetcher=None) -> dict:
+def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner", fetcher=None, cycle: int = 1) -> dict:
     """Collect, apply, prepare and register once under the cycle lock.
 
     ``fetcher`` runs acquire nodes (at most four per call); by default the cycle's own Fetcher is built.
@@ -259,9 +259,9 @@ def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner", fetc
     """
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
-    with lock_tree(directory, 1):
-        catalog = load_catalog(directory, InitialSubmission(directory).cycle_state())
-        root, state = _open_tree(directory, task)
+    with lock_tree(directory, cycle):
+        catalog = load_catalog(directory, InitialSubmission(directory, cycle=cycle).cycle_state())
+        root, state = _open_tree(directory, task, cycle)
         collections, errors = _collect(directory, task, root, state, command)
         state = _take_results(directory, state, collections)
         state = acquire.settle(directory, state)  # results of acquire nodes finalized before a stop
@@ -284,12 +284,15 @@ def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner", fetc
                 "registered_slices": registered}
 
 
-def show_tree(data_dir: Path, task_id: str) -> dict:
-    """Rebuild the current index without polling or registering work."""
+def show_tree(data_dir: Path, task_id: str, cycle: int = 1, *, update_context: bool = True) -> dict:
+    """Rebuild a cycle's index without polling or registering work.
+
+    ``update_context=False`` keeps task-level context.md on the cycle it already describes.
+    """
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
-    with lock_tree(directory, 1):
-        load_catalog(directory, InitialSubmission(directory).cycle_state())
-        _, state = _open_tree(directory, task)
-        regenerate_index(directory, state)
-        return {"status": state["tree"]["status"], "tree_path": str(directory / "cycles/1/tree.md")}
+    with lock_tree(directory, cycle):
+        load_catalog(directory, InitialSubmission(directory, cycle=cycle).cycle_state())
+        _, state = _open_tree(directory, task, cycle)
+        regenerate_index(directory, state, update_context=update_context)
+        return {"status": state["tree"]["status"], "tree_path": str(directory / f"cycles/{cycle}/tree.md")}

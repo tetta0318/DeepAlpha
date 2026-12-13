@@ -28,7 +28,8 @@ def reserve_purpose(workspace, task, saved, kind, purpose, catalog=None):
     if catalog is not None and cycle is None:
         parse_catalog(catalog)
     version2 = catalog is not None or (cycle or {}).get("version") == 2
-    if task["schedule"]["mode"] != "once" or not (0 if version2 else 1) <= len(task["attachments"]) <= 38:
+    # Cycles after the first exist only for repeating tasks, so the one-time check is for cycle 1.
+    if (workspace.cycle_number == 1 and task["schedule"]["mode"] != "once") or not (0 if version2 else 1) <= len(task["attachments"]) <= 38:
         raise SubmissionError("A single cycle requires a one-time task with 1 to 38 attachments"
                               + (" (0 to 38 with a source catalog)." if version2 else "."))
     if cycle is not None:
@@ -76,7 +77,7 @@ def round_spec(base, role, task):
 def thought_root_spec(task, sid, state):
     """Reproduce the registered spec for both ordinary and reserved thought roots."""
     base = root_thought_spec(task_id=task["task_id"], slice_id=sid, question=task["request"],
-                             attachments=task["attachments"], spec_version=spec_version(state))
+                             attachments=task["attachments"], spec_version=spec_version(state), cycle=state["cycle"])
     return round_spec(base, "root_preliminary", task) if "single_cycle" in state else base
 
 
@@ -94,7 +95,7 @@ def _root_violation(directory, state, plan, root):
         if len(children) != 1 or children[0]["inputs"] != root["inputs"]:
             return "cycle_phase_invalid"
     if plan["action"] == "answer":
-        decision = InitialSubmission(directory).read_slice_file(plan["slice_id"], "decision.json")["decision"]
+        decision = InitialSubmission(directory, cycle=state["cycle"]).read_slice_file(plan["slice_id"], "decision.json")["decision"]
         if not evidence_reachable(directory, state, (e["source"] for e in decision["evidence"])):
             return "cycle_evidence_unreachable"
     return None

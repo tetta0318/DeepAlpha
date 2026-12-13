@@ -62,7 +62,7 @@ def verify_fetch(directory, state, fetch_id, *, result=True):
 
     With ``result=False`` the result.md check (5) is skipped, for use before result.md is written.
     """
-    workspace = InitialSubmission(directory)
+    workspace = InitialSubmission(directory, cycle=state["cycle"])
     entry = fetch_entry(state, fetch_id)
     try:
         if _read(workspace, fetch_id, "acquire.json") != expected_record(state, entry):  # 1
