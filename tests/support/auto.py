@@ -1,7 +1,8 @@
 """Stateful fake Gleaner driver: each call moves every registered slice one step.
 
 A slice goes queued (waiting), then active with a checkpoint (partial), then succeeded
-with an artifact chosen by a script from the attached material. Usable as an injected sleep.
+with an artifact chosen by a script from the attached material (or action "fail" marks the
+attempt failed). Usable as an injected sleep.
 """
 
 import fcntl
@@ -31,6 +32,9 @@ class Responder:
             action, children, summary, answer = self.respond(state, state["nodes"][entry["node_id"]],
                                                               self.material)
             self.case.root_id = state["tree"]["root_node_id"]
+            if action == "fail":
+                self.case.status(sid, "failed")
+                continue
             self.case.complete(sid, action, children, summary=summary or "Verified.",
                                answer=answer or "Final answer")
 
@@ -55,3 +59,22 @@ def script(state, node, material):
     if node["kind"] == "thought":
         return "answer", (), "", "検討した。"
     return None, (), "中央館。", None
+
+
+def reference_script():
+    """Scenario R: root round 2 spawns two branches, each spawns two leaves; one leaf fails once."""
+    failed = []
+
+    def respond(state, node, material):
+        if node["node_id"] == state["tree"]["root_node_id"] and node["round"] == 2:
+            return "spawn", [("thought", "枝A", 1), ("thought", "枝B", 1)], "", None
+        if node["kind"] == "thought" and node["question"] in ("枝A", "枝B"):
+            if node["round"] == 1:
+                return "spawn", [("research", f"{node['question']}の葉1", 1),
+                                 ("research", f"{node['question']}の葉2", 1)], "", None
+            return "answer", (), "", "検討した。"
+        if node["kind"] == "research" and not failed and node["attempt"] == 1:
+            failed.append(node["node_id"])
+            return "fail", (), "", None
+        return script(state, node, material)
+    return respond

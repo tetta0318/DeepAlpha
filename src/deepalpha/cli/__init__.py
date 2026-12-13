@@ -21,6 +21,13 @@ def _run(args) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(result))
+    for item in result.get("attention", ()):
+        why = item.get("recovery_reason") or item.get("reasons")
+        why = ",".join(why) if isinstance(why, list) else why
+        details = ", ".join(
+            f"{label} {item[key]}" for label, key in (("attempt", "attempt_id"), ("slice", "slice_id")) if item.get(key))
+        line = " ".join(part for part in (item["category"], why) if part)
+        print(f"Attention: {line}" + (f" ({details})" if details else ""), file=sys.stderr)
     return 0 if result["status"] == "closed" else 2
 
 

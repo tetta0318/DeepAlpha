@@ -2,6 +2,7 @@
 
 import fcntl
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -11,12 +12,12 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from deepalpha.workflow import (
-    GleanerError, RunError, create_task, run_cycle, submit_task, SubmissionError, InvalidTaskRecord,
+    AdvanceError, GleanerError, RunError, create_task, run_cycle, submit_task, SubmissionError, InvalidTaskRecord,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import FAKE, Scenario
-from support.auto import Responder, script
+from support import FAKE, Scenario, put
+from support.auto import Responder, reference_script, script
 
 REFUSED = (ValueError, GleanerError)
 ORIGINAL = "対象は中央館。夜間開館の職員配置は2名とする。"
@@ -81,8 +82,18 @@ class RunTests(RunBase):
         responder = self.make()
         responder.frozen = True
         result = self.run_task(responder, max_steps=2)
+        none_scheduler = {
+            "now": None, "reasons": None, "categories": None, "control": {"paused": None, "stopped": None},
+            "decision": {"action": None, "reasons": None, "next_check_at": None},
+            "next_check_at": None, "outstanding_settlement": None,
+        }
+        waiting = {"slice_id": self.case.task, "node_id": self.case.task, "kind": "thought",
+                   "status": "waiting", "gleaner_state": "queued", "checkpoint_revision": 0,
+                   "reason": None, "block": None, "retry_at": None, "attempt": None}
         self.assertEqual(result, {"task_id": self.case.task, "status": "step_limit",
-                                  "phase": "preliminary", "tree_status": "running", "steps": 2})
+                                  "phase": "preliminary", "tree_status": "running", "steps": 2,
+                                  "waiting": [waiting], "gleaner": none_scheduler,
+                                  "attention": [], "errors": []})
         self.assertEqual(len(responder.sleeps), 1)
         keys = set(responder.enqueued())
         responder.frozen = False
@@ -168,3 +179,77 @@ class RunTests(RunBase):
             self.run_task(responder)
         self.assertFalse((self.case.cycle / "report.md").exists())
         self.assertEqual(self.case.state["single_cycle"]["status"], "active")
+
+
+class RecoveryRunTests(RunBase):
+    def faults(self, *items):
+        put(self.case.root / "faults.json", list(items))
+
+    def reference(self):
+        responder = self.make()
+        responder.respond = reference_script()
+        return responder
+
+    def test_transient_status_errors_are_waited_out(self):  # 5A-07(a)
+        responder = self.reference()
+        self.faults({"command": "status", "kind": "fail", "times": 2})
+        result = self.run_task(responder)
+        self.assertEqual(result["status"], "closed")
+        self.assertTrue(responder.sleeps)
+        self.assertEqual(len(responder.enqueued()), len(self.case.state["slices"]))
+        calls = [json.loads(line) for line in (self.case.root / "calls.jsonl").read_text().splitlines()]
+        self.assertEqual(sum(1 for c in calls if c["result"] == "failed"), 2)
+
+    def test_persistent_status_errors_reach_the_step_limit(self):  # 5A-07(b)
+        responder = self.reference()
+        self.faults({"command": "status", "kind": "fail"})
+        result = self.run_task(responder, max_steps=3)
+        self.assertEqual((result["status"], result["steps"]), ("step_limit", 3))
+        self.assertEqual(result["errors"][0]["code"], "command_failed")
+        self.assertEqual(result["errors"][0]["stage"], "collect")
+        self.assertTrue(result["errors"][0]["transient"])
+
+    def test_missing_artifact_is_a_wait(self):  # 5A-08
+        responder = self.make()
+        responder.frozen = True
+        self.run_task(responder, max_steps=1)
+        (self.case.root / "artifacts").mkdir(exist_ok=True)
+        self.case.status(self.case.task, "succeeded")
+        result = self.run_task(responder, max_steps=1)
+        self.assertEqual(result["status"], "step_limit")
+        self.assertEqual([e["code"] for e in result["errors"]], ["result_unavailable"])
+        self.assertEqual(result["waiting"][0]["gleaner_state"], "queued")
+
+    def test_permanent_error_is_not_swallowed(self):  # 5A-08
+        responder = self.make()
+        responder.frozen = True
+        self.run_task(responder, max_steps=1)
+        self.case.status(self.case.task, "succeeded")  # no artifact root exists
+        with self.assertRaises(AdvanceError) as caught:
+            self.run_task(responder, max_steps=3)
+        self.assertEqual((caught.exception.code, caught.exception.transient), ("config_invalid", False))
+
+    def test_waiting_reasons_for_queued_and_blocked(self):  # 5A-09
+        responder = self.make()
+        responder.frozen = True
+        root = self.case.task
+        put(self.case.root / "status" / root, {
+            "state": "queued", "checkpoint_revision": 0, "reason": None,
+            "block": {"reason": "no_free_slot"}, "retry_at": "2030-01-01T00:00:00Z"})
+        result = self.run_task(responder, max_steps=2)
+        self.assertEqual(result["status"], "step_limit")
+        item, = result["waiting"]
+        self.assertEqual((item["slice_id"], item["gleaner_state"], item["block"], item["retry_at"]),
+                         (root, "queued", {"reason": "no_free_slot"}, "2030-01-01T00:00:00Z"))
+        self.assertEqual(result["attention"], [])
+        queued = responder.enqueued()
+        put(self.case.root / "status" / root, {
+            "state": "blocked", "checkpoint_revision": 0, "reason": "needs operator", "block": None})
+        result = self.run_task(responder, max_steps=2)
+        item, = result["waiting"]
+        self.assertEqual((item["gleaner_state"], item["reason"]), ("blocked", "needs operator"))
+        self.assertEqual([a["category"] for a in result["attention"]], ["blocked_slice"])
+        self.assertEqual(responder.enqueued(), queued)
+        (self.case.root / "status" / root).unlink()
+        responder.frozen = False
+        self.assertEqual(self.run_task(responder, config=None, project_id=None)["status"], "closed")

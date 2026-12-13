@@ -3,7 +3,7 @@
 from pathlib import Path
 from uuid import uuid4
 
-from ..gleaner import GleanerError, submission_target
+from ..gleaner import GleanerError, document_statuses, submission_target
 from ..research import DecisionError, child_spec, resume_spec
 from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_state, load_task, lock_tree,
@@ -13,6 +13,27 @@ from . import tree
 from .cycle import apply_cycle_decision, cycle_role, round_spec, thought_root_spec
 from .collect import collect_slice
 from .submit import prepare_submission, register_submission
+
+
+_TERMINAL = ("completed", "failed", "rejected")
+
+
+class AdvanceError(GleanerError):
+    """One or more slices failed during an advance; the others were still processed.
+
+    ``errors`` lists {stage, slice_id, code, transient, message} in collect, prepare,
+    register order; ``transient`` is true only when every entry is transient.
+    """
+
+    def __init__(self, errors: list[dict]) -> None:
+        message = "; ".join(f"{e['stage']} {e['slice_id']} {e['code']}: {e['message']}" for e in errors)
+        super().__init__(message, code=errors[0]["code"], transient=all(e["transient"] for e in errors))
+        self.errors = errors
+
+
+def _error(stage: str, slice_id: str, exc: GleanerError) -> dict:
+    return {"stage": stage, "slice_id": slice_id, "code": exc.code,
+            "transient": exc.transient, "message": str(exc)}
 
 
 def _open_tree(directory, task):
@@ -58,22 +79,38 @@ def _workspace(directory, root, sid):
     return InitialSubmission(directory, None if sid == root["slice_id"] else sid)
 
 
+def _batch_statuses(directory, root, pending, command):
+    """Query Gleaner once for every slice that still needs it; keep the scheduler record."""
+    ids = [entry["gleaner_task_id"] for entry in pending]
+    try:
+        answer = document_statuses(
+            command, Path(root["gleaner_config"]), root["gleaner_config_sha256"],
+            root["submission"]["project_id"], ids)
+    except GleanerError as exc:
+        return {task_id: exc for task_id in ids}
+    InitialSubmission(directory).save_gleaner_status(answer["scheduler"])
+    return answer["tasks"]
+
+
 def _collect(directory, task, root, state, command):
+    submitted = [e for e in state["slices"] if e["status"] == "submitted"]
+    records = {e["slice_id"]: _workspace(directory, root, e["slice_id"]).load_collection() for e in submitted}
+    pending = [e for e in submitted
+               if not records[e["slice_id"]] or records[e["slice_id"]]["status"] not in _TERMINAL]
+    statuses = _batch_statuses(directory, root, pending, command) if pending else {}
     collections = {}
     errors = []
-    for entry in state["slices"]:
-        if entry["status"] != "submitted":
-            continue
+    for entry in submitted:
         sid = entry["slice_id"]
         workspace = _workspace(directory, root, sid)
-        record = workspace.load_collection()
-        if not record or record["status"] not in ("completed", "failed", "rejected"):
+        record = records[sid]
+        if entry in pending:
             try:
-                collect_slice(workspace, task, command)
+                collect_slice(workspace, task, command, status=statuses.get(entry["gleaner_task_id"]))
             except DecisionError:
                 pass  # 3A has committed rejection.json and collection.json.
             except GleanerError as exc:
-                errors.append(exc)
+                errors.append(_error("collect", sid, exc))
                 continue
             record = workspace.load_collection()
         if (record["task_id"], record["cycle"], record["slice_id"], record["gleaner_task_id"]) != (
@@ -147,8 +184,36 @@ def _prepare(directory, task, root, state, node_id):
     return state
 
 
+def _register(directory, state, command):
+    """Register every prepared slice, collecting per-slice failures."""
+    registered, errors = [], []
+    for index in range(len(state["slices"])):
+        entry = state["slices"][index]
+        if entry["status"] != "prepared":
+            continue
+        sid = entry["slice_id"]
+        workspace = InitialSubmission(directory, sid)
+        record = workspace.load()
+        try:
+            external_id, _ = register_submission(record, command)
+        except GleanerError as exc:
+            errors.append(_error("register", sid, exc))
+            continue
+        workspace.write_slice_file(sid, "submission.json", {**record, "gleaner_task_id": external_id},
+                                   immutable=False)
+        entry["gleaner_task_id"] = external_id
+        state = tree.mark_submitted(state, sid)
+        save_state(directory, state)
+        registered.append(sid)
+    return state, registered, errors
+
+
 def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner") -> dict:
-    """Collect, apply, prepare and register once under the cycle lock."""
+    """Collect, apply, prepare and register once under the cycle lock.
+
+    Slice-level Gleaner failures do not stop the other slices; they are raised together
+    as AdvanceError after the state and index are saved.
+    """
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
     with lock_tree(directory, 1):
@@ -157,25 +222,15 @@ def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
         state = _take_results(directory, state, collections)
         for node_id in state["nodes"]:
             if tree.executable(state, node_id):
-                state = _prepare(directory, task, root, state, node_id)
-        registered = []
-        for index in range(len(state["slices"])):
-            entry = state["slices"][index]
-            if entry["status"] != "prepared":
-                continue
-            sid = entry["slice_id"]
-            workspace = InitialSubmission(directory, sid)
-            record = workspace.load()
-            external_id, _ = register_submission(record, command)
-            workspace.write_slice_file(sid, "submission.json", {**record, "gleaner_task_id": external_id},
-                                       immutable=False)
-            entry["gleaner_task_id"] = external_id
-            state = tree.mark_submitted(state, sid)
-            save_state(directory, state)
-            registered.append(sid)
+                try:
+                    state = _prepare(directory, task, root, state, node_id)
+                except GleanerError as exc:
+                    errors.append(_error("prepare", node_id, exc))
+        state, registered, register_errors = _register(directory, state, command)
+        errors.extend(register_errors)
         regenerate_index(directory, state)
         if errors:
-            raise errors[0]
+            raise AdvanceError(errors)
         return {"status": state["tree"]["status"], "node_count": len(state["nodes"]),
                 "registered_slices": registered}
 
