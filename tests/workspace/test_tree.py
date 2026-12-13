@@ -151,7 +151,7 @@ class TreeStoreTests(TestCase):
             inputs = [f"cycles/1/slices/{ROOT}/decision.md", _path(A), _path(B)]
             state["nodes"][digest] = _node(
                 digest, "thought", "中間まとめ", "answered", result_path=_path(digest), parent_node_id=ROOT,
-                inputs=inputs, digest_of=ROOT, level=1, index=1, count=2, members=[A, B])
+                inputs=inputs, digest_of=dict(level=1, index=1, count=2, members=[A, B]))
             state["nodes"][ROOT]["digests"] = [digest]
             state["slices"] += [{"slice_id": digest, "node_id": digest, "status": "completed", "round": 1,
                                  "attempt": 1, "inputs": inputs, "input_bytes": 1234},

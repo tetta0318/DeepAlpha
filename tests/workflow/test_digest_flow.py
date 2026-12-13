@@ -70,8 +70,8 @@ class DigestPlanTests(DigestFlowBase):
             self.assertEqual(case.state["nodes"][node["node_id"]]["status"], "answered")
         digests = self.digests(case, root["node_id"])
         state = case.state
-        self.assertEqual([d["count"] for d in digests], [5] * 5)
-        self.assertEqual([len(d["members"]) for d in digests], GROUPS)
+        self.assertEqual([d["digest_of"]["count"] for d in digests], [5] * 5)
+        self.assertEqual([len(d["digest_of"]["members"]) for d in digests], GROUPS)
         self.assertEqual(len(state["nodes"][root["node_id"]]["children"]), 49)
         self.assertEqual(state["nodes"][root["node_id"]]["status"], "waiting_children")
         for d in digests:
@@ -87,7 +87,7 @@ class DigestPlanTests(DigestFlowBase):
         for digest, group in zip(digests, GROUPS):
             text = self.results(case, state["nodes"][digest["node_id"]])
             tail = text.split("## まとめた結果")[-1].strip().splitlines()
-            members = [state["nodes"][m]["result_path"] for m in digest["members"]]
+            members = [state["nodes"][m]["result_path"] for m in digest["digest_of"]["members"]]
             self.assertEqual(len(tail), group)
             self.assertEqual([line.removeprefix("- ") for line in tail], members)
         self.assertEqual(violations(case.root, case.directory, final="partial"), [])
@@ -163,14 +163,14 @@ class DigestMixedTests(DigestFlowBase):
         for d in digests:
             self.assertEqual((d["depends_on"], d["children"]), ([], []))
             entry = next(s for s in state["slices"] if s["slice_id"] == d["slice_id"])
-            for member in d["members"]:
+            for member in d["digest_of"]["members"]:
                 self.assertIn(state["nodes"][member]["result_path"], [i["path"] for i in entry["inputs"]])
         for d in digests:
             case.complete(d["slice_id"], "answer")
         case.advance()
         state = case.state
         self.assertNotIn("abandoned", {state["nodes"][d["node_id"]]["status"] for d in digests})
-        failed_digest = next(d for d in digests if last[0]["node_id"] in d["members"])
+        failed_digest = next(d for d in digests if last[0]["node_id"] in d["digest_of"]["members"])
         text = self.results(case, state["nodes"][failed_digest["node_id"]])
         self.assertIn(state["nodes"][last[0]["node_id"]]["result_path"], text)
         self.assertEqual(violations(case.root, case.directory, final="partial"), [])
@@ -230,7 +230,7 @@ def planned(wide, failing=None):
     """A respond function: ten branches under the root (wide), or one branch with 49 leaves."""
     def respond(state, node, material):
         if "digest_of" in node:
-            return ("fail" if node["index"] == failing else "answer"), (), "", None
+            return ("fail" if node["digest_of"]["index"] == failing else "answer"), (), "", None
         root = node["node_id"] == state["tree"]["root_node_id"]
         if root and node["round"] == 2:
             names = [f"枝{i:02d}" for i in range(10)] if wide else ["枝"]
@@ -274,7 +274,7 @@ class DigestRunTests(DigestFlowBase):
                     return ""
                 seen.append("stall")
                 return "advance.result_written"
-            failing = next(d for d in digests if d["index"] == 2)
+            failing = next(d for d in digests if d["digest_of"]["index"] == 2)
             retry = [s for s in state["slices"] if s["node_id"] == failing["node_id"]]
             if len(retry) == 2 and collectable(case) and "ingest" not in seen:
                 seen.append("ingest")
@@ -287,7 +287,7 @@ class DigestRunTests(DigestFlowBase):
         state = case.state
         root = state["nodes"][state["tree"]["root_node_id"]]
         failed = [d for d in self.digests(case, root["node_id"]) if d["status"] == "failed"]
-        self.assertEqual(([d["index"] for d in failed], root["status"], state["tree"]["status"]),
+        self.assertEqual(([d["digest_of"]["index"] for d in failed], root["status"], state["tree"]["status"]),
                          ([2], "stalled", "stalled"))
         self.assertEqual(state["single_cycle"]["status"], "active")
         self.assertEqual(list(case.directory.rglob("report.md")), [])
@@ -306,7 +306,8 @@ class DigestRunTests(DigestFlowBase):
         state = case.state
         root = state["nodes"][state["tree"]["root_node_id"]]
         digests = self.digests(case, root["node_id"])
-        self.assertEqual([(d["level"], d["index"], d["count"], len(d["members"])) for d in digests],
+        groups = [d["digest_of"] for d in digests]
+        self.assertEqual([(g["level"], g["index"], g["count"], len(g["members"])) for g in groups],
                          [(1, 1, 2, 6), (1, 2, 2, 5)])
         self.assertEqual(len(root["children"]), 11)
         self.assertEqual(root["round"], 3)
@@ -329,7 +330,7 @@ class DigestRunTests(DigestFlowBase):
         state = case.state
         branch = next(n for n in state["nodes"].values() if n["question"] == "枝")
         digests = self.digests(case, branch["node_id"])
-        self.assertEqual([len(d["members"]) for d in digests], GROUPS)
+        self.assertEqual([len(d["digest_of"]["members"]) for d in digests], GROUPS)
         report = (case.cycle / "report.md").read_text()
         evidence = report.split("## 根拠")[-1]
         self.assertIn("Evidence", evidence)
@@ -342,7 +343,7 @@ class DigestRunTests(DigestFlowBase):
         digest_summary = (case.cycle / "summaries" / f"{digest['node_id']}.md").read_text()
         self.assertIn("## まとめた結果", digest_summary)
         self.assertNotIn("## 直接の子", digest_summary)
-        member = state["nodes"][digest["members"][0]]
+        member = state["nodes"][digest["digest_of"]["members"][0]]
         self.assertIn(member["result_path"].replace("cycles/1/", "../"), digest_summary)
         self.assertIn("中間まとめ（第1段 1/5、10件）", (case.cycle / "tree.md").read_text())
         before = {p: p.read_bytes() for p in [case.cycle / "tree.md", *(case.cycle / "summaries").glob("*.md")]}

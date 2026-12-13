@@ -162,7 +162,8 @@ def _status(node: dict) -> str:
 
 
 def _group(node):
-    return f"第{node['level']}段 {node['index']}/{node['count']}"
+    group = node["digest_of"]
+    return f"第{group['level']}段 {group['index']}/{group['count']}"
 
 
 def _summary(directory: Path, state: dict, node: dict) -> str:
@@ -181,7 +182,7 @@ def _summary(directory: Path, state: dict, node: dict) -> str:
               for s in decisions] or ["- なし"]
     digest = "digest_of" in node
     lines += ["", "## まとめた結果" if digest else "## 直接の子"]
-    children = node["members"] if digest else node["children"]
+    children = node["digest_of"]["members"] if digest else node["children"]
     for child_id in children:
         child = nodes[child_id]
         shown = f"{_KIND[child['kind']]}: {_line(child['question'])} ({_status(child)})"
@@ -192,7 +193,7 @@ def _summary(directory: Path, state: dict, node: dict) -> str:
         lines += ["", "## 中間まとめ"]
         for digest_id in node.get("digests", []):
             item = nodes[digest_id]
-            label = f"{_group(item)}（{len(item['members'])}件）"
+            label = f"{_group(item)}（{len(item['digest_of']['members'])}件）"
             link = _link(base, item["result_path"], label) if item["result_path"] else label
             lines.append(f"- {link} [{item['status']}]")
         if not node.get("digests"):
@@ -219,7 +220,7 @@ def _outline(state: dict, node_id: str, depth: int, lines: list[str]) -> None:
     target = (f"{base}/summaries/{node_id}.md" if node["kind"] == "thought" else node["result_path"])
     label = f"{_KIND[node['kind']]}: {_line(node['question'])}"
     if "digest_of" in node:
-        label = f"中間まとめ（{_group(node)}、{len(node['members'])}件）"
+        label = f"中間まとめ（{_group(node)}、{len(node['digest_of']['members'])}件）"
     text = _link(base, target, label) if target else label
     depends = "、".join(_line(state["nodes"][d]["question"]) for d in node["depends_on"])
     lines.append(f"{'  ' * depth}- {text} [{_status(node)}]" + (f" 依存: {depends}" if depends else ""))

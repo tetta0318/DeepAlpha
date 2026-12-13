@@ -61,8 +61,8 @@ def add_digests(state, node_id, groups, ids, fields):
         inputs.extend(nodes[m]["result_path"] for m in group["members"])
         node = tree.new_node(new_id, "thought", text["question"], inputs, text["completion"],
                              node_id, parent["slice_id"], parent["round"])
-        node.update(digest_of=node_id, level=group["level"], index=group["index"],
-                    count=group["count"], members=list(group["members"]))
+        node["digest_of"] = {"level": group["level"], "index": group["index"],
+                             "count": group["count"], "members": list(group["members"])}
         nodes[new_id] = node
         parent.setdefault("digests", []).append(new_id)
     return state
