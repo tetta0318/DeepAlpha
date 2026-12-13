@@ -391,6 +391,22 @@ HEADINGS = ["# 調査報告", "## 依頼条件", "## 回答", "## 主張と根�
             "## 取得できなかった資料", "## 未確認点", "## 記録"]
 
 
+class NoAcquisitionTests(V2Cycle):
+    def test_cycle_that_fetched_nothing_closes(self):  # 6A-20: no acquire node, so no "fetches" key
+        self.case.complete(self.node("背景")["slice_id"], "spawn", [("research", "添付を読む", 1)])
+        self.advance()
+        self.case.complete(self.node("添付を読む")["slice_id"], summary="読んだ。")
+        self.advance()
+        self.until("背景", 2)
+        leaf = self.path_of("添付を読む")
+        self.pre_answer([(leaf, "添付")], [("事実", "fact", [leaf])])
+        self.finish([(self.path_of("背景"), "背景")], [("事実", "fact", [self.path_of("背景")])])
+        self.assertNotIn("fetches", self.state)
+        text = self.close()
+        self.assertIn("## 取得した資料\n\nなし\n\n## 取得できなかった資料\n\nなし\n", text)
+        self.assertNotIn("裏付けなし", text)
+
+
 def headings(text):
     return [line for line in text.splitlines() if line.startswith("#")]
 
@@ -429,12 +445,12 @@ class ReportV2Tests(V2Cycle):
             shown = title or fetch["final_url"].replace("_", "%5F")
             rows.append(f"{number}. [{shown}](fetches/{node['fetch_id']}/result.md) — {fetch['final_url']}、"
                         f"取得 {fetch['retrieved_at']}、HTTP {fetch['http_status']}、本文 SHA-256 {fetch['text_sha256']}、"
-                        f"{kind}、先の試行の失敗: {prior}")
+                        f"{kind}" + ("" if prior == "なし" else f"、先の試行の失敗: {prior}"))
         got = text.split("## 取得した資料\n\n")[1].split("\n\n## 取得できなかった資料")[0].splitlines()
         self.assertEqual(len(got), 3)
         self.assertEqual(got[0], rows[0])
         self.assertEqual(got[1], rows[1])
-        self.assertTrue(got[2].startswith("3. ") and got[2].endswith("検索結果（根拠に使わない）、先の試行の失敗: なし"), got[2])
+        self.assertTrue(got[2].startswith("3. ") and got[2].endswith("検索結果（根拠に使わない）"), got[2])
         self.assertEqual(text.split("## 取得できなかった資料\n\n")[1].split("\n\n## 未確認点")[0].splitlines(), [
             f"- {HOST}gone — {GONE_TEXT}",
             f"- {HOST}secret — robots.txt で取得が許されていない（acquire_robots_disallowed、HTTP なし、試行 1回）"])

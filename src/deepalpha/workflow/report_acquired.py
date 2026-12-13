@@ -13,7 +13,7 @@ from .evidence import Evidence
 def verify_records(directory, state):
     """Check the catalog and every fetch before a report is made; return {fetch_id: fetch.json}."""
     load_catalog(directory, state)
-    return {entry["fetch_id"]: verify_fetch(directory, state, entry["fetch_id"]) for entry in state["fetches"]}
+    return {entry["fetch_id"]: verify_fetch(directory, state, entry["fetch_id"]) for entry in state.get("fetches", [])}
 
 
 def _answered(state):
@@ -35,7 +35,7 @@ def _claims(ev, claims, labels):
 
 
 def acquired_view(directory, state, decision, fetches, labels):
-    """Return the version 2 sections (labels map every original path to its link text): acquisition record, claims, retrieved and unobtainable materials."""
+    """Return the version 2 sections; labels map every original path to its link text."""
     ev = Evidence(directory, state)
     claims = decision.get("claims", []) if decision["action"] == "answer" else []
     used = set(ev.reachable([e["source"] for e in decision["evidence"]]

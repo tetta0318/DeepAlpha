@@ -21,8 +21,8 @@ def _flat(text):
 
 
 def _escape(text):
-    """Flatten a web-controlled text and backslash-escape every ASCII punctuation character."""
-    return _Escaped(re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", _flat(text)))
+    """Flatten a web-controlled text and backslash-escape the characters with inline Markdown meaning."""
+    return _Escaped(re.sub(r"([\\`*_{}\[\]<>()#+!|~&$])", r"\\\1", _flat(text)))
 
 
 def _url(text):
@@ -71,8 +71,8 @@ def _page_lines(pages):
         kind = "検索結果（根拠に使わない）" if page["search"] else f"根拠に使用: {'はい' if page['used'] else 'いいえ'}"
         lines.append(
             f"{number}. {_link(shown, page['path'])} — {_url(page['final_url'])}、取得 {_flat(page['retrieved_at'])}、"
-            f"HTTP {_flat(page['http_status'])}、本文 SHA-256 {_flat(page['text_sha256'])}、{kind}、"
-            f"先の試行の失敗: {_flat(page['prior']) if page['prior'] else 'なし'}")
+            f"HTTP {_flat(page['http_status'])}、本文 SHA-256 {_flat(page['text_sha256'])}、{kind}"
+            + (f"、先の試行の失敗: {_flat(page['prior'])}" if page["prior"] else ""))
     return lines or ["なし"]
 
 

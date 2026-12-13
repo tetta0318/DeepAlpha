@@ -72,8 +72,8 @@ class AcquiredReportTests(TestCase):
                       "- [事実・裏付けなし] 根拠なし\n- [推定] 推定\n"
                       "- [推定] 手掛かり付き — 手掛かり: [a.md](../../attachments/1/a.md)\n\n## 根拠", text)
         first = ("1. [人口表](fetches/f1/result.md) — https://stats.example.go.jp/table、取得 2026-01-01T00:00:00Z、"
-                 f"HTTP 200、本文 SHA-256 {'a' * 64}、根拠に使用: はい、先の試行の失敗: なし")
-        second = ("2. [https\\:\\/\\/stats\\.example\\.go\\.jp\\/table](fetches/f1/result.md) — https://stats.example.go.jp/table、"
+                 f"HTTP 200、本文 SHA-256 {'a' * 64}、根拠に使用: はい")
+        second = ("2. [https://stats.example.go.jp/table](fetches/f1/result.md) — https://stats.example.go.jp/table、"
                   f"取得 2026-01-01T00:00:00Z、HTTP 200、本文 SHA-256 {'a' * 64}、検索結果（根拠に使わない）、"
                   "先の試行の失敗: acquire_server_error")
         self.assertIn(f"## 取得した資料\n\n{first}\n{second}\n\n## 取得できなかった資料\n\n", text)
