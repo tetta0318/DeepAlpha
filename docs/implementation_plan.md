@@ -2,7 +2,7 @@
 
 ## 開発再開時の入口
 
-**段階1〜4は完了（2026-12-13）。** 段階3（3A 契約 `slice_contract_v01.md`、3B 木 `question_tree_v01.md`）と段階4（[単発の一周](single_cycle_v01.md)、4A-1〜4B-2）をマージ済み。段階4の自動受入は Sol のスイート（`/tmp/claude-1000/sol-4/run.sh <commit> selftest u4a1 u4a2 u4b1 u4b2 3b`）で selftest 4・u4a1 14・u4a2 12・u4b1 15・u4b2 18・3B 回帰 6/32/15/21 すべて合格。**段階4の実モデルでの節目に合格（2026-12-13 朝）**：DeepAlpha `7f9e56e`・Gleaner 0.2.0・codex-cli 0.177.3 で夜間開館資料の一周を `run` で閉じ、報告の主張18件・根拠の注記4件・未確認点3件をすべて原資料と照合して不合格0件（[記録](records/stage4_real_run_20261213/verdict.md)）。使い方は `python -m deepalpha --data-dir DIR run TASK_ID --gleaner-config CONFIG --project-id PROJECT [--gleaner-command PATH] [--max-steps 120] [--poll-seconds 5]`（終了 0＝確定、2＝上限到達で同じコマンドで再開、1＝失敗）。`run` は登録・照会・進行だけで、ジョブはワーカー `gleaner run --once` が処理する。Gleaner の契約は codex-cli 0.177.3、運用の仮想環境は Python 3.15.2（`~/.local/share/gleaner/venv`、v0.2.0）。**段階5**（[設計](recovery_scale_v01.md)）：全単位（5A-1・5A-2・5B-1〜5B-3）をマージ済み（2026-12-13 夜）。Sol の独立スイートは `/tmp/claude-1000/sol-5/run.sh <worktree|commit> [selftest u5a1 u5a2 u5b]`（控え `~/dev/.sol/sol-5`）。**段階6**（[設計](source_acquisition_v01.md)）：6A-1〜6A-4 をマージ済み。6A-5 は `task/6a5` で実装中。次は 6A-6。**段階7**：設計の初稿が `task/7-design` にある。段階5の確定した設計と突き合わせてレビューしてからマージする。Gleaner は 0.2.1（どの枠も動かない完了ターンは予約額を計上して続行）。実モデルでの確認は未了。Codex は git にコミットできないため、Codex の成果はリーダーが worktree でコミットする。
+**段階1〜4は完了（2026-12-13）。** 段階3（3A 契約 `slice_contract_v01.md`、3B 木 `question_tree_v01.md`）と段階4（[単発の一周](single_cycle_v01.md)、4A-1〜4B-2）をマージ済み。段階4の自動受入は Sol のスイート（`/tmp/claude-1000/sol-4/run.sh <commit> selftest u4a1 u4a2 u4b1 u4b2 3b`）で selftest 4・u4a1 14・u4a2 12・u4b1 15・u4b2 18・3B 回帰 6/32/15/21 すべて合格。**段階4の実モデルでの節目に合格（2026-12-13 朝）**：DeepAlpha `7f9e56e`・Gleaner 0.2.0・codex-cli 0.177.3 で夜間開館資料の一周を `run` で閉じ、報告の主張18件・根拠の注記4件・未確認点3件をすべて原資料と照合して不合格0件（[記録](records/stage4_real_run_20261213/verdict.md)）。使い方は `python -m deepalpha --data-dir DIR run TASK_ID --gleaner-config CONFIG --project-id PROJECT [--gleaner-command PATH] [--max-steps 120] [--poll-seconds 5]`（終了 0＝確定、2＝上限到達で同じコマンドで再開、1＝失敗）。`run` は登録・照会・進行だけで、ジョブはワーカー `gleaner run --once` が処理する。Gleaner の契約は codex-cli 0.177.3、運用の仮想環境は Python 3.15.2（`~/.local/share/gleaner/venv`、v0.2.0）。**段階5**（[設計](recovery_scale_v01.md)）：全単位（5A-1・5A-2・5B-1〜5B-3）をマージ済み（2026-12-13 夜）。Sol の独立スイートは `/tmp/claude-1000/sol-5/run.sh <worktree|commit> [selftest u5a1 u5a2 u5b]`（控え `~/dev/.sol/sol-5`）。**段階6**（[設計](source_acquisition_v01.md)）：6A-1〜6A-4 をマージ済み。6A-5 は `task/6a5` で実装中。次は 6A-6。**段階7**（[設計](multi_cycle_ops_v01.md)）：設計をマージ済み。実装は 7A-1 から。ほとんどの単位が `workflow/` の同じファイルを変えるので、6A-7 の後に始める。Gleaner は 0.2.1（どの枠も動かない完了ターンは予約額を計上して続行）。実モデルでの確認は未了。Codex は git にコミットできないため、Codex の成果はリーダーが worktree でコミットする。
 
 最初に読むのは [開発手順](../AGENTS.md)、[要求仕様のタスク作成](requirements.md#タスクの作成)、[構成案](../ARCHITECTURE.md)と本書の段階1。段階2からは[接続パイロット](gleaner_pilot_v01.md)の固定資料・提出形式・再現手順を再利用する。
 
@@ -249,10 +249,20 @@ Gleaner `3d5986c` の結果検証・成果物書込をオフラインで確認�
 
 ## 7. 複数サイクルと運用
 
-**7A　指定回数。** 前回のまとめを次の周の入力にする。最大3周で早期終了する例と、未解決点が残り上限まで進む例を確認する。
+### 7 の設計案
 
-**7B　継続。** 次の見直し条件、待機、再開、変更点の報告を実装する。利用枠待ちからの再開は同じ周、新情報による再調査は次の周として記録する。
+周回の引継ぎ・終了判定、継続の見直し、優先度別の配分と停止は[複数サイクルと運用](multi_cycle_ops_v01.md)にまとめた。spec・decision_json は v1 を使う。段階5との統合前に[復旧設計との照合前提](multi_cycle_ops_v01.md#段階5の復旧設計との照合前提)を確認する。
 
-**7C　複数タスクの運用。** 優先度による配分、ユーザーによる停止と実行中の仕事の扱い、通知・保持の必要範囲を決める。端から端までの受入例を運用手順に残す。
-
-**受入**　変化のない継続タスクは待機し、新情報が来れば前回の結論を更新できる。異なる優先度の依頼を同時に扱い、停止・再起動後にもタスクごとの進捗と報告を確認できる。
+| 単位 | 成果 | 依存 | 受入条件 |
+| --- | --- | --- | --- |
+| 7A-1 周別の保存 | 周を指定できる記録・ロック・目次 | 4B-2 | [7A-01](multi_cycle_ops_v01.md#受入条件) |
+| 7A-2 周別の一周 | 第2周以降の登録・回収・報告 | 7A-1 | 7A-02 |
+| 7A-3 引継ぎと根拠 | 出所付きの前周要約、入力予算、根拠の検査 | 7A-2 | 7A-03〜05 |
+| 7A-4 回数と周切替 | 最大3周の進行・早期終了・再開 | 7A-3、5Aとの照合 | 7A-06〜09 |
+| 7B-1 結論差分 | 前後の回答・未確認点を比較する変更報告 | 7A-4 | 7B-01・02 |
+| 7B-2 見直し資料 | 新資料の固定・重複判定・保留 | 7A-3・4 | 7B-03・04 |
+| 7B-3 継続の進行 | 期限・新情報による見直し、待機と再開 | 7B-1・2、5Aとの照合 | 7B-05〜07 |
+| 7C-1 優先度配分 | 優先度と前回の位置に基づく次のタスク選択 | 7A-4 | 7C-01・02 |
+| 7C-2 一機会の実行 | 複数タスクの回収と1件ずつの投入 | 7C-1、7B-3 | 7C-03・04 |
+| 7C-3 停止と照会 | ユーザー停止と投入済みジョブの追跡 | 7C-2、5Aとの照合 | 7C-05・06 |
+| 7C-4 通知と運用 | 通知、成果の保持、端から端までの運用手順 | 7C-3、7B-1 | 7C-07・08 |
