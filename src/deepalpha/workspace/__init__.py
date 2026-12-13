@@ -119,6 +119,17 @@ def _replace_text(path: Path, text: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _replace_bytes(path: Path, data: bytes) -> None:
+    pending = NamedTemporaryFile(mode="wb", dir=path.parent, delete=False)
+    temporary = Path(pending.name)
+    try:
+        with pending:
+            pending.write(data)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _replace_json(path: Path, record: dict[str, object]) -> None:
     _replace_text(path, json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -173,6 +184,27 @@ class InitialSubmission:
                 raise InvalidTaskRecord(f"Invalid slice record: {name}")
             return record
         return path.read_bytes().decode("utf-8")
+
+    def catalog_file(self) -> Path:
+        """Return the task's frozen source catalog path, whether or not it exists."""
+        return self.directory / "sources" / "catalog.json"
+
+    def read_catalog(self) -> bytes | None:
+        try:
+            return self.catalog_file().read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def freeze_catalog(self, data: bytes) -> None:
+        """Write the catalog bytes once; identical bytes are accepted, different ones refused."""
+        existing = self.read_catalog()
+        if existing is not None:
+            if existing != data:
+                raise InvalidTaskRecord("A different source catalog is already saved.")
+            return
+        path = self.catalog_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _replace_bytes(path, data)
 
     def input_file(self, relative: str) -> Path:
         parts = relative.split("/")

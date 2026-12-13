@@ -14,9 +14,11 @@ from ..workflow import (
 
 def _run(args) -> int:
     try:
+        sources = args.sources.read_bytes() if args.sources else None
         result = run_cycle(
             args.data_dir, args.task_id, config=args.gleaner_config, project_id=args.project_id,
             command=args.gleaner_command, max_steps=args.max_steps, poll_seconds=args.poll_seconds,
+            catalog=sources,
         )
     except (OSError, ValueError, GleanerError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -55,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("task_id")
     run.add_argument("--gleaner-config", type=Path)
     run.add_argument("--project-id")
+    run.add_argument("--sources", type=Path)
     run.add_argument("--gleaner-command", default="gleaner")
     run.add_argument("--max-steps", type=int, default=120)
     run.add_argument("--poll-seconds", type=float, default=5.0)

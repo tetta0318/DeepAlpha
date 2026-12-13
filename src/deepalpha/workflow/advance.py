@@ -12,6 +12,7 @@ from ..workspace import (
 )
 from . import tree
 from .digest import add_digests, plan_digests
+from .catalog import load_catalog, spec_version
 from .cycle import apply_cycle_decision, cycle_role, round_spec, thought_root_spec
 from .collect import collect_slice
 from .submit import prepare_submission, register_submission
@@ -174,14 +175,15 @@ def _judge_parents(directory, state):
             groups = plan["groups"]
             question = state["nodes"][node_id]["question"]
             fields = [digest_fields(question, level=g["level"], index=g["index"],
-                                    count=g["count"], size=len(g["members"])) for g in groups]
+                                    count=g["count"], size=len(g["members"]),
+                                    spec_version=spec_version(state)) for g in groups]
             state = add_digests(state, node_id, groups, [str(uuid4()) for _ in groups], fields)
             save_state(directory, state)
             failpoint("advance.digests_planned")
     return state, resumable
 
 
-def _prepare(directory, task, root, state, node_id):
+def _prepare(directory, task, root, state, node_id, catalog=None):
     node = state["nodes"][node_id]
     previous = next((s for s in state["slices"] if s["slice_id"] == node["slice_id"]), None)
     sid = str(uuid4()) if previous else node_id
@@ -194,19 +196,23 @@ def _prepare(directory, task, root, state, node_id):
         entry = state["slices"][-1]
         workspace = InitialSubmission(directory, sid)
         source_id = None
+        version = spec_version(state)
         if node["attempt"] > 1:
             source_id = previous["slice_id"]
             spec = {**workspace.read_slice_file(source_id, "spec.json"), "slice_id": sid}
         elif "digest_of" in node:
-            spec = digest_spec(node, entry["inputs"], task_id=task["task_id"], cycle=1, slice_id=sid)
+            spec = digest_spec(node, entry["inputs"], task_id=task["task_id"], cycle=1, slice_id=sid,
+                               spec_version=version)
         elif node["round"] > 1:
-            spec = resume_spec(node, entry["inputs"], task_id=task["task_id"], cycle=1, slice_id=sid)
+            spec = resume_spec(node, entry["inputs"], task_id=task["task_id"], cycle=1, slice_id=sid,
+                               spec_version=version)
         else:
-            spec = child_spec(node, task_id=task["task_id"], cycle=1)
+            spec = child_spec(node, task_id=task["task_id"], cycle=1, spec_version=version)
         if "single_cycle" in state and source_id is None and "digest_of" not in node:
             spec = round_spec(spec, cycle_role(state, node), task)
         record, metrics = prepare_submission(workspace, task, spec, _target(root),
-                                             root["submission"]["project_id"], source_slice_id=source_id)
+                                             root["submission"]["project_id"], source_slice_id=source_id,
+                                             catalog=catalog)
         if source_id and metrics["input_sha256"] != previous["input_sha256"]:
             raise InvalidTaskRecord("Retry inputs differ from the previous attempt.")
         workspace.write_slice_file(sid, "submission.json", record, immutable=True)
@@ -253,6 +259,7 @@ def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
     with lock_tree(directory, 1):
+        catalog = load_catalog(directory, InitialSubmission(directory).cycle_state())
         root, state = _open_tree(directory, task)
         collections, errors = _collect(directory, task, root, state, command)
         state = _take_results(directory, state, collections)
@@ -262,7 +269,7 @@ def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
                 continue
             if tree.executable(state, node_id):
                 try:
-                    state = _prepare(directory, task, root, state, node_id)
+                    state = _prepare(directory, task, root, state, node_id, catalog)
                 except GleanerError as exc:
                     errors.append(_error("prepare", node_id, exc))
         state, registered, register_errors = _register(directory, state, command)
@@ -279,6 +286,7 @@ def show_tree(data_dir: Path, task_id: str) -> dict:
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
     with lock_tree(directory, 1):
+        load_catalog(directory, InitialSubmission(directory).cycle_state())
         _, state = _open_tree(directory, task)
         regenerate_index(directory, state)
         return {"status": state["tree"]["status"], "tree_path": str(directory / "cycles/1/tree.md")}

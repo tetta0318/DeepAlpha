@@ -19,7 +19,27 @@ def put(path, record):
     path.write_text(json.dumps(record))
 
 
+def catalog_bytes(**changes):
+    """A valid source catalog with a searchable source and a plain one, as file bytes."""
+    data = {"catalog_version": 1, "user_agent": "DeepAlphaTest/1.0", "pdf_command": None, "entries": [
+        {"id": "gov-stats", "description": "政府統計の公開ページ", "terms": "統計 人口", "min_interval_seconds": 2,
+         "domains": ["stats.example.go.jp", "data.example.go.jp"],
+         "search": "https://stats.example.go.jp/search?q={query}",
+         "seeds": ["https://stats.example.go.jp/", "https://data.example.go.jp/top"]},
+        {"id": "lib-docs", "description": "図書館の案内", "terms": "開館 時間", "min_interval_seconds": 2,
+         "domains": ["lib.example.org"], "search": None, "seeds": []}]}
+    return json.dumps({**data, **changes}, ensure_ascii=False).encode("utf-8")
+
+
+def snapshot(root):
+    """Map every file (bytes) and directory (None) under root, ignoring lock files."""
+    return {p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None
+            for p in sorted(root.rglob("*")) if not p.name.endswith(".lock")}
+
+
 class Scenario:
+    v2 = False  # complete() writes version 2 decisions (claims on answers) for a version 2 cycle
+
     def __init__(self, root):
         self.root = root
         self.config = root / "config.json"
@@ -71,12 +91,21 @@ class Scenario:
         put(self.root / "status" / sid, {"state": state, "checkpoint_revision": revision,
                                          "reason": "fixture reason"})
 
+    def edit_decision(self, sid, edit):
+        record = self.submission(sid)
+        file = self.root / "artifacts" / record["gleaner_task_id"] / "result.json"
+        artifact = read(file)
+        decision = json.loads(artifact["fields"]["decision_json"])
+        edit(decision, record["submission"]["payload"]["sources"])
+        artifact["fields"]["decision_json"] = json.dumps(decision)
+        put(file, artifact)
+
     def complete(self, sid, action=None, children=(), summary="Verified.", source=-1, answer="Final answer"):
         record = self.submission(sid)
         payload = record["submission"]["payload"]
         refs = payload["sources"]
         evidence = refs[source]
-        decision = {"decision_version": 1, "action": action, "title": "Decision",
+        decision = {"decision_version": 2 if self.v2 else 1, "action": action, "title": "Decision",
                     "reasoning": "Reviewed.", "open_questions": [],
                     "evidence": [{"source": evidence, "note": "Evidence"}]}
         if action == "spawn":
@@ -86,6 +115,8 @@ class Scenario:
                 for i, (kind, question, index) in enumerate(children)]
         elif action == "answer":
             decision["answer"] = answer
+            if self.v2:
+                decision["claims"] = [{"statement": "結論", "basis": "inference", "sources": []}]
         elif action == "stop":
             decision["stop_reason"] = "Missing evidence"
         external = record["gleaner_task_id"]

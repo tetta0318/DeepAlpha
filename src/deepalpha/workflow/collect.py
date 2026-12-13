@@ -6,6 +6,7 @@ from ..failpoint import failpoint
 from ..gleaner import GleanerError, document_result, document_status
 from ..research import validate_spec
 from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission
+from .catalog import load_catalog
 from .cycle import thought_root_spec
 from .thought import collect_decision
 
@@ -29,6 +30,7 @@ def collect_task(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
     if task.get("cycle") != 1:
         raise InvalidTaskRecord("The task has no initial research submission.")
     with lock_initial_submission(data_dir, task_id) as workspace:
+        load_catalog(workspace.directory, workspace.cycle_state())  # verify before any Gleaner call
         return collect_slice(workspace, task, command)
 
 
@@ -97,7 +99,9 @@ def collect_slice(workspace, task, command, status=None):
     mapping = _source_mapping(task_id, saved.get("source_slice_id", slice_id), inputs, payload.get("sources"))
     result, artifact = document_result(Path(config), config_digest, gleaner_task_id, payload)
     if kind == "thought":
-        return collect_decision(workspace, spec, mapping, result, {**result_summary, "artifact": artifact})
+        catalog = load_catalog(workspace.directory, workspace.cycle_state()) if spec["spec_version"] == 2 else None
+        return collect_decision(workspace, spec, mapping, result, {**result_summary, "artifact": artifact},
+                                catalog=catalog)
     result_summary.update(
         artifact=artifact,
         sources=[
