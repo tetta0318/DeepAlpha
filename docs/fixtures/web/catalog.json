@@ -1,0 +1,49 @@
+{
+ "catalog_version": 1,
+ "user_agent": "DeepAlphaFixture/1.0",
+ "pdf_command": [
+  "fake-pdftotext",
+  "{input}"
+ ],
+ "entries": [
+  {
+   "id": "city",
+   "description": "星川市の公式サイト",
+   "terms": "星川市 市政 報告",
+   "min_interval_seconds": 2,
+   "domains": [
+    "www.hoshigawa.example.org"
+   ],
+   "search": "https://www.hoshigawa.example.org/search?q={query}",
+   "seeds": [
+    "https://www.hoshigawa.example.org/"
+   ]
+  },
+  {
+   "id": "library",
+   "description": "星川市立図書館のサイト",
+   "terms": "図書館 開館 時間",
+   "min_interval_seconds": 2,
+   "domains": [
+    "lib.hoshigawa.example.net"
+   ],
+   "search": null,
+   "seeds": [
+    "https://lib.hoshigawa.example.net/"
+   ]
+  },
+  {
+   "id": "council",
+   "description": "星川市議会のサイト（取得は許されていない）",
+   "terms": "議会",
+   "min_interval_seconds": 2,
+   "domains": [
+    "council.hoshigawa.example.com"
+   ],
+   "search": null,
+   "seeds": [
+    "https://council.hoshigawa.example.com/"
+   ]
+  }
+ ]
+}

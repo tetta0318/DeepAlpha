@@ -41,7 +41,7 @@ DeepAlpha/
 | 場所 | 役割と入口 | 依存先 | ここで変えるもの |
 | --- | --- | --- | --- |
 | `__main__.py` | `python -m deepalpha` から CLI を起動する | cli | パッケージの起動 |
-| cli | `main` が作成・照会の引数（`run --sources CATALOG` を含む）を受け、結果を表示する | workflow | タスク作成・状況確認の操作 |
+| cli | `main` が作成・照会の引数（`run --sources CATALOG`、`check-sources --sources CATALOG [--url URL ...]` を含む）を受け、結果を表示する | workflow | タスク作成・状況確認の操作 |
 | workflow | `create_task` と `show_task` で依頼を登録・照会し、`submit_task`（`kind` は research か thought）と `collect_task`（保存済みの種類で回収）で初回の根の提出・回収を行う。思考の判断の検証と保存は `thought.py` | workspace、gleaner、research | フェーズ移行、親子の集約、次のサイクルの開始 |
 | workflow/advance.py | `advance_tree(..., fetcher=None)` はサイクルロック内で回収・判断適用・結果保存（取得ノードの未書込みの結果を先に `settle`）・スライス準備・取得の実行（`acquire.step`、取得ノードは `executable` が偽でスライスにならない）・登録を1巡し、回収は `status --all` を1回だけ呼ぶ。スライス・ノードごとの Gleaner の誤りは他に波及させず、保存後に `AdvanceError`（`errors`・`transient`）で返す。取り込みの後・準備の前に親を状態の順に判定し（`plan_digests`）、`stall` は `result.md`→状態、まとめの追加は1回の状態置換（停止点 `advance.digests_planned`）で行い、「再開する」と判定した親だけ再開を準備する。まとめノードの spec は `digest_spec`（単発の一周でも `round_spec` を適用しない）。`show_tree` は目次を再生成してパスと状態を返す。CLI は `advance TASK_ID` と `tree TASK_ID` | workflow の遷移・提出・回収、workspace、research、gleaner | 進行順、3A の根からの開始、登録中断からの復旧 |
 | workflow/acquire.py | `step(directory, state, catalog, fetcher=None)` が `advance_tree` の「スライスの作成」と「登録」の間で、待機中の取得ノードごとに `fetches` へ `prepared` を足して状態を保存し（停止点 `acquire.prepared`）、`acquire.json` を書き、記録順に最大4件を実行する。実行は `fetch.json` があれば通信せず、なければ残った `body.bin`・`text.md` を消して再利用（同じ `type`・`url` の確定済みの成功、または一時的でない失敗）を調べ、なければ `Fetcher.fetch` を呼ぶ。書込みは本文→`fetch.json`（確定点、停止点 `acquire.body_written`・`acquire.fetched`）→状態の確定（`acquire.finalized`）→`result.md`（`acquire.result_written`）→状態の `result_sha256`。一時的な失敗の1回目は取得を `failed`、ノードを `pending` に戻し、次の準備が新しい UUID の試行2を作る。`settle` は止まった後に `result.md` が残っていない終端ノードを書く。`cycle_fetcher` は版2の一周の `Fetcher` を作る（`DEEPALPHA_WEB_FIXTURE` があれば固定ウェブ）。`verify_fetch` を再公開する | workflow/acquire_verify.py・catalog.py・inputs.py、acquire、research、workspace、failpoint | 取得の準備・実行・再利用・確定の順序、4件の上限 |
@@ -60,6 +60,11 @@ DeepAlpha/
 | acquire/extract.py | gzip の上限付き展開、HTML・テキスト・JSON・PDF（外部コマンド、環境は PATH と LANG のみ）の抽出 | 標準ライブラリのみ | 抽出の形式を変えるならここ |
 | acquire/fixture.py | `FixtureTransport`・`VirtualClock`。応答表から返す偽と、プロセスをまたぐ仮想時計 | 標準ライブラリ | CLI 試験用の固定ウェブ資料を変えるならここ |
 | tests/support/fake_web.py | `forbid_network()`（実通信を失敗させる）、`FakeTransport`・`FakeClock`・`MemoryHosts`・`manifest` | acquire | 取得の試験の偽物を変えるならここ |
+| workflow/sources_check.py | `check_catalog(data, urls=())` が一覧を検証し、各情報源の起点と指定 URL の `check_url` の結果を返す。ホストの記録はメモリ内（タスクには書かない）、通信と時計は `web_environment()`（`DEEPALPHA_WEB_FIXTURE` の規則） | acquire、research | `check-sources` の動作を変えるならここ |
+| docs/fixtures/web/ | 架空の自治体と図書館のサイト（起点、検索結果、報告ページ、PDF、404、robots 禁止）、応答表 `responses.json`、情報源の一覧 `catalog.json` | — | 6B-1 の固定ウェブ資料を変えるならここ（PDF の抽出コマンドは試験が差し替える） |
+| tests/support/web_model.py | `web_model(case)`・`WebScenario`・`Plan`：受け取った資料（検索結果のリンク、百分率の行、増・減の語）だけから v2 の判断を選ぶ偽の応答 | support | 通し試験の偽のモデルを変えるならここ |
+| tests/support/fake_pdftotext.py、tests/support/nonet/ | 偽の PDF 抽出コマンド、CLI の別プロセスで実通信を失敗させる `sitecustomize` | — | 通し試験の補助 |
+| tests/cli/test_acquire_e2e.py | 6B-01〜03：固定ウェブ資料での `run` の通し、数値だけ変えた別タスク、`check-sources` | support | 通し試験を変えるならここ |
 | research/report.py | `render_report(task, decision, evidence, decision_path, acquired=None)` が根の回答・解決済みの参照から決定的な Markdown を作る。`acquired` があれば v2 の追加節を加える（なければ段階4と同じバイト列）。`page_label(title, final_url)` がウェブ由来の文字列を1行に平らにし ASCII 記号を `\` でエスケープして、題名や URL が行・見出し・リンクを加えられないようにする | 標準ライブラリのみ | 報告の見出し・相対リンク・限定報告・ウェブ由来文字列の無害化 |
 | workspace/report.py | `write_report(directory, text, *, verify_only=False)` が報告を一度だけ公開して SHA-256 を返す。内容の相違は `ResultConflict`。木の結果と原子的な公開処理を共有する | 標準ライブラリのみ | 報告の保存と照合 |
 | workflow/submit.py・collect.py | `prepare_submission` が指示・資料・入力サイズとハッシュを確定し、`register_submission` が保存した提出を照合する。`collect_slice(..., status=None)` がスライスごとの回収を行い（一括照会の結果を受け取れる）、思考の受理・拒否は thought.py が記録する | workspace、research、gleaner | 根と子の提出、試行間での入力の再利用、Gleaner 成果の取り込み |

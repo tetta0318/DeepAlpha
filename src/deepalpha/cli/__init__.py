@@ -7,7 +7,7 @@ import sys
 
 from ..failpoint import validate
 from ..workflow import (
-    EFFORTS, FORMATS, PRIORITIES, InvalidRequest, InvalidTaskId,
+    EFFORTS, FORMATS, check_catalog, PRIORITIES, InvalidRequest, InvalidTaskId,
     GleanerError, advance_tree, run_cycle, show_tree, collect_task, create_task, show_task, submit_task,
 )
 
@@ -32,6 +32,16 @@ def _run(args) -> int:
         line = " ".join(part for part in (item["category"], why) if part)
         print(f"Attention: {line}" + (f" ({details})" if details else ""), file=sys.stderr)
     return 0 if result["status"] == "closed" else 2
+
+
+def _check_sources(args) -> int:
+    try:
+        results = check_catalog(args.sources.read_bytes(), args.url)
+    except (OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(results, ensure_ascii=False))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,6 +71,9 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--gleaner-command", default="gleaner")
     run.add_argument("--max-steps", type=int, default=120)
     run.add_argument("--poll-seconds", type=float, default=5.0)
+    check = commands.add_parser("check-sources")
+    check.add_argument("--sources", required=True, type=Path)
+    check.add_argument("--url", action="append", default=[])
     commands.add_parser("tree").add_argument("task_id")
     for name in ("advance", "collect"):
         subparser = commands.add_parser(name)
@@ -75,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "run":
         return _run(args)
+    if args.command == "check-sources":
+        return _check_sources(args)
     try:
         if args.command == "create":
             task_id = create_task(
