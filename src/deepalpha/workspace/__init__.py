@@ -10,6 +10,7 @@ from uuid import UUID
 
 from .errors import InvalidTaskRecord
 from .fetch import HostRecords
+from .dispatch import load_dispatch, lock_dispatch, release, reserve, settle
 from .ops import load_ops, lock_ops, new_ops, save_ops
 from .submission import InitialSubmission, lock_submission, open_cycle_state, read_json as _read_json
 
