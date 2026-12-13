@@ -12,7 +12,8 @@ class Evidence:
     def __init__(self, directory, state):
         nodes = state["nodes"]
         self.workspace = InitialSubmission(directory, cycle=state["cycle"])
-        self.originals = set(nodes[state["tree"]["root_node_id"]]["inputs"])  # the task attachments
+        self.originals = {p for p in nodes[state["tree"]["root_node_id"]]["inputs"]  # explicit original material:
+                          if p.startswith("attachments/") or p.endswith("/review-source.md")}  # never handoff.md
         self.originals.update(
             n["result_path"] for n in nodes.values()
             if n["kind"] == "acquire" and n["status"] == "answered" and n["request"]["type"] == "page")

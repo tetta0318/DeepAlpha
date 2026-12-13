@@ -2,7 +2,7 @@
 
 A slice goes queued (waiting), then active with a checkpoint (partial), then succeeded
 with an artifact chosen by a script from the attached material (or action "fail" marks the
-attempt failed). A script returns (action, children, summary, answer[, source]); ``source`` is
+attempt failed). A script returns (action, children, summary, answer[, source[, open_questions]]); ``source`` is
 the position of the material cited as evidence (default -1). Usable as an injected sleep.
 """
 
@@ -37,7 +37,8 @@ class Responder:
                 self.case.status(sid, "failed")
                 continue
             self.case.complete(sid, action, children, summary=summary or "Verified.",
-                               answer=answer or "Final answer", source=rest[0] if rest else -1)
+                               answer=answer or "Final answer", source=rest[0] if rest else -1,
+                               open_questions=rest[1] if len(rest) > 1 else ())
 
     def enqueued(self):
         queue = self.case.root / "queue.json"

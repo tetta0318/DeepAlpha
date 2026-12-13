@@ -66,10 +66,11 @@ def root_research_spec(
 
 def root_thought_spec(
     *, task_id: str, slice_id: str, question: str, attachments: Sequence[Mapping[str, str]],
-    cycle: int = 1, spec_version: int = 1,
+    cycle: int = 1, spec_version: int = 1, material: Sequence[Mapping[str, str]] = (),
 ) -> dict[str, object]:
-    """Return the validated spec of the thought root: brief first, then every attachment."""
+    """Return the validated spec of the thought root: brief, every attachment, then given material."""
     inputs = _attachment_inputs(attachments)
+    inputs += [{"path": m["path"], "role": "material", "label": m["label"]} for m in material]
     brief = {"path": brief_path(cycle, slice_id), "role": "brief", "label": BRIEF_LABEL}
     return _slice_spec(
         task_id, cycle, slice_id, "thought", None, question, [brief, *inputs], THOUGHT_COMPLETION, spec_version)

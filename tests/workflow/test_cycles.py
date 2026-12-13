@@ -13,8 +13,9 @@ from uuid import uuid4
 from deepalpha.acquire import Fetcher
 from deepalpha.research import parse_catalog
 from deepalpha.workflow import (
-    InvalidTaskRecord, SubmissionError, advance_tree, create_task, run_cycle, run_cycle_at, show_tree, submit_task,
+    InvalidTaskRecord, SubmissionError, advance_tree, create_task, run_cycle_at, show_tree, submit_task,
 )
+from deepalpha.workflow.handoff import prepare_cycle_inputs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import FAKE, Scenario, catalog_bytes
@@ -30,7 +31,7 @@ def respond(state, node, material):
     v2 = state.get("single_cycle", {}).get("version") == 2
     if node["node_id"] == state["tree"]["root_node_id"]:
         if node["round"] == 1:
-            return "spawn", [("thought", "前調査", 1)], "", None
+            return "spawn", [("thought", "前調査", tuple(range(1, 1 + len(node["inputs"]))))], "", None  # every root input
         return ("spawn", [("thought", "枝", 1)], "", None) if node["round"] == 2 else ("answer", (), "", "結論")
     if node["question"] == "前調査":
         if node["round"] == 1:
@@ -48,6 +49,8 @@ def tree_hashes(directory):
 
 class CycleBase(TestCase):
     version2 = False
+    attach = 1
+    script = staticmethod(respond)
 
     def setUp(self):
         guard = forbid_network()
@@ -58,7 +61,11 @@ class CycleBase(TestCase):
         case = self.case = Scenario(Path(tmp.name))
         case.v2 = self.version2
         self.data = case.root / "data"
-        case.task = create_task(self.data, "夜間開館の条件は？", attachments=[case.source])
+        extra = []
+        for i in range(self.attach - 1):  # small extra attachments, e.g. to fill the input budget
+            extra.append(case.root / f"a{i:02d}.md")
+            extra[-1].write_text(f"資料{i}")
+        case.task = create_task(self.data, "夜間開館の条件は？", repeat="3", attachments=[case.source, *extra])  # later cycles need a counted task
         case.directory = self.data / "tasks" / case.task
         case.use_cycle(1)
         self.transport = FakeTransport()
@@ -75,9 +82,10 @@ class CycleBase(TestCase):
     def run_cycle_n(self, number, root_id=None):
         case = self.case
         case.use_cycle(number)
-        responder = Responder(case, respond, "")
+        responder = Responder(case, self.script, "")
         if number == 1:
-            return run_cycle(self.data, case.task, sleep=responder, **self.options()), responder
+            return run_cycle_at(self.data, case.task, 1, case.task, sleep=responder, **self.options()), responder
+        prepare_cycle_inputs(self.data, case.task, number, root_id)  # the saved transition a later cycle requires
         os.environ["LOCK_CYCLE"] = str(number)
         self.addCleanup(os.environ.pop, "LOCK_CYCLE", None)
         return run_cycle_at(self.data, case.task, number, root_id, sleep=responder, **self.options()), responder
@@ -147,6 +155,7 @@ class CycleTwoV2Tests(CycleTwoTests):
         case = self.case
         self.run_cycle_n(1)
         root_two = str(uuid4())
+        prepare_cycle_inputs(self.data, case.task, 2, root_two)
         responder = Responder(case, respond, "", frozen=True)
         case.use_cycle(2)
         os.environ["LOCK_CYCLE"] = "2"
@@ -161,6 +170,7 @@ class CycleTwoV2Tests(CycleTwoTests):
     def test_7a02_root_slice_id_rules(self):  # 7A-02
         case = self.case
         self.run_cycle_n(1)
+        prepare_cycle_inputs(self.data, case.task, 2, str(uuid4()))
         kwargs = dict(config=case.config, project_id="test", command=FAKE, kind="thought", purpose="single_cycle")
         for bad in (None, "not-a-uuid", case.task.upper(), case.task.replace("-", "")):
             with self.subTest(root=bad), self.assertRaises(SubmissionError):

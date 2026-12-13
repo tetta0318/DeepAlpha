@@ -8,6 +8,7 @@ from ..workspace import InitialSubmission, save_state
 from . import tree
 from .catalog import check_sources, reserve_acquisition, spec_version
 from .evidence import evidence_attachments
+from .handoff import verify_origin
 
 
 def reserve_purpose(workspace, task, saved, kind, purpose, catalog=None):
@@ -28,8 +29,12 @@ def reserve_purpose(workspace, task, saved, kind, purpose, catalog=None):
     if catalog is not None and cycle is None:
         parse_catalog(catalog)
     version2 = catalog is not None or (cycle or {}).get("version") == 2
-    # Cycles after the first exist only for repeating tasks, so the one-time check is for cycle 1.
-    if (workspace.cycle_number == 1 and task["schedule"]["mode"] != "once") or not (0 if version2 else 1) <= len(task["attachments"]) <= 38:
+    mode = task["schedule"]["mode"]
+    if mode == "count":
+        if not (0 if version2 else 1) <= len(task["attachments"]) <= 36:
+            raise SubmissionError("A counted task requires " + ("0" if version2 else "1") + " to 36 attachments.",
+                                  code="cycle_input_budget")
+    elif mode != "once" or not (0 if version2 else 1) <= len(task["attachments"]) <= 38:
         raise SubmissionError("A single cycle requires a one-time task with 1 to 38 attachments"
                               + (" (0 to 38 with a source catalog)." if version2 else "."))
     if cycle is not None:
@@ -71,13 +76,29 @@ def cycle_phase(state):
 
 
 def round_spec(base, role, task):
-    return cycle_spec(base, role=role, effort=task["effort"], output_format=task["format"])
+    multi = task.get("schedule", {}).get("mode") in ("count", "continuous")
+    return cycle_spec(base, role=role, effort=task["effort"], output_format=task["format"], multi=multi)
+
+
+def require_prepared(directory, task, cycle, root_slice_id):
+    """Refuse, before any write, a cycle after the first that is not a prepared counted cycle with this root ID."""
+    if task["schedule"]["mode"] != "count":
+        raise SubmissionError("A cycle after the first requires a counted task.")
+    try:
+        origin = InitialSubmission(directory, cycle=cycle).cycle_state().get("origin")
+    except (OSError, ValueError):
+        origin = None
+    if not origin or origin.get("root_slice_id") != root_slice_id:
+        raise SubmissionError("The cycle has no saved transition for this root slice ID.", code="cycle_not_prepared")
+    verify_origin(directory, origin)
 
 
 def thought_root_spec(task, sid, state):
     """Reproduce the registered spec for both ordinary and reserved thought roots."""
     base = root_thought_spec(task_id=task["task_id"], slice_id=sid, question=task["request"],
-                             attachments=task["attachments"], spec_version=spec_version(state), cycle=state["cycle"])
+                             attachments=task["attachments"], spec_version=spec_version(state), cycle=state["cycle"],
+                             material=[{"path": o["handoff"]["path"], "label": "前周からの引継ぎ"}
+                                       for o in [state.get("origin")] if o])
     return round_spec(base, "root_preliminary", task) if "single_cycle" in state else base
 
 

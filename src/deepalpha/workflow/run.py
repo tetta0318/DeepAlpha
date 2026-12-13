@@ -9,12 +9,12 @@ from pathlib import Path
 from ..gleaner import SubmissionError, submission_target
 from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_task, lock_initial_submission,
-    lock_tree, open_cycle_state, task_directory,
+    lock_tree, task_directory,
 )
 from .acquire import cycle_fetcher
 from .advance import AdvanceError, advance_tree, show_tree
 from .catalog import check_sources
-from .cycle import cycle_phase
+from .cycle import cycle_phase, require_prepared
 from .evidence import fetch_counts
 from .report import close_cycle
 from .submit import submit_task
@@ -137,21 +137,22 @@ def run_cycle_at(
 ) -> dict:
     """Internal entry: open cycle ``cycle`` with the caller's root UUID v4 (cycle 1: the task ID) and run it."""
     if cycle > 1:
-        open_cycle_state(task_directory(data_dir, task_id), cycle)
+        directory = task_directory(data_dir, task_id)
+        require_prepared(directory, load_task(data_dir, task_id), cycle, root_slice_id)
     return _run(data_dir, task_id, cycle, root_slice_id, config=config, project_id=project_id,
                 command=command, max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep,
-                catalog=catalog, fetcher=fetcher)
+                catalog=catalog, fetcher=fetcher, counted=True)
 
 
 def _run(data_dir, task_id, cycle, root_slice_id, *, config, project_id, command, max_steps, poll_seconds,
-         sleep, catalog, fetcher):
+         sleep, catalog, fetcher, counted=False):
     if not isinstance(max_steps, int) or max_steps < 1:
         raise ValueError("The step limit must be a positive integer.")
     if not 0 < poll_seconds < math.inf:
         raise ValueError("The poll interval must be a positive finite number of seconds.")
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
-    if cycle == 1 and task["schedule"]["mode"] != "once":
+    if cycle == 1 and task["schedule"]["mode"] != "once" and not (counted and task["schedule"]["mode"] == "count"):
         raise SubmissionError("A single cycle requires a one-time task.")
     config, project_id, registered = _saved_target(data_dir, task_id, config, project_id, cycle)
     state = _read(directory, cycle) if registered else {"slices": []}
