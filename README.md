@@ -28,6 +28,23 @@ DeepAlpha は、調査の目的に沿って候補を広く探し、比較して�
 - 停止: `stop ID` で停止を確定し、`drain ID --gleaner-command PATH` で停止時点で登録済みの仕事の状態を照会します。停止後に新しい登録・再送はしません。
 - バックアップ: 単位は `tasks/<ID>/` 全体です。配分位置も戻すなら `DIR/dispatch.json` を加えます。実行中は進行（`dispatch`・`run`）を止めて取得してください。
 
+## 使い方（1つの依頼を調べる）
+
+Python 3.10 以上で動きます。追加のパッケージは要りません。
+
+```sh
+export PYTHONPATH=src
+# 依頼を登録する（ID が返る）。手元の資料は --attach FILE で渡す
+python -m deepalpha --data-dir DIR create '調べたいこと' --effort standard --format report
+# 報告が確定するまで進める。--sources を渡すと、一覧にある公開資料を自分で集める
+python -m deepalpha --data-dir DIR run ID --gleaner-config CONFIG --project-id PROJECT --sources config/sources/general-v1.json
+```
+
+- ジョブを実行するのは Gleaner のワーカー（`gleaner --config CONFIG run --once`）です。`run` と並行して繰り返し動かしてください。
+- `run` の終了コードは、0 が確定、2 が途中（同じコマンドで続きから進む）、1 が失敗です。報告は `DIR/tasks/ID/cycles/1/report.md` にできます。
+- 一覧には、利用規約と robots.txt を確かめた取得元だけを書きます。`check-sources` で許可の判定を確認できます。PDF を読むには `pdftotext`（poppler-utils）を入れ、一覧の `pdf_command` に設定します。
+- 同じ依頼を繰り返すには `create` に `--cycles 2`（最大3）か `--repeat continuous` を付けます。
+
 ## 現在地
 
-接続パイロットでは手動投入と模擬応答による再開・回収を確認しました。実装は CLI でのタスク受付と保存から始めます。[実装計画](docs/implementation_plan.md)を参照してください。
+段階1〜7の実装を終えています。実際のウェブと実モデルでの一般調査は[合格](docs/records/stage6_general_run_20261214/record.md)し、株式調査の実例（6B-3）が残っています。詳細は[実装計画](docs/implementation_plan.md)を参照してください。
