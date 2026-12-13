@@ -1,6 +1,7 @@
 """Create and query tasks through workspace without depending on the CLI."""
 
 from collections.abc import Sequence
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,13 +14,14 @@ from .acquire import verify_fetch
 from .advance import AdvanceError, advance_tree, show_tree
 from .collect import collect_task
 from .report import close_cycle
+from .review import open_review_cycle, periodic_review, request_review
 from .multi_cycle import run_counted
 from .run import RunError, run_cycle, run_cycle_at
 from .sources_check import check_catalog
 from .submit import submit_task
 
 __all__ = [
-    "AdvanceError",     "RunError", "verify_fetch", "check_catalog", "run_cycle", "run_cycle_at", "run_counted", "run_task", "close_cycle", "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
+    "AdvanceError", "request_review", "periodic_review", "open_review_cycle",     "RunError", "verify_fetch", "check_catalog", "run_cycle", "run_cycle_at", "run_counted", "run_task", "close_cycle", "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
     "InvalidTaskRecord", "GleanerError", "SubmissionError", "collect_task", "create_task", "show_task", "submit_task",
 ]
 
@@ -32,8 +34,19 @@ class InvalidRequest(ValueError):
     """A request argument has an invalid value."""
 
 
-def _schedule(repeat: str) -> dict[str, str | int | None]:
-    if repeat in ("once", "continuous"):
+def _schedule(repeat: str, watch_file: Path | None = None, review_hours: int | None = None) -> dict:
+    if repeat != "continuous" and (watch_file is not None or review_hours is not None):
+        raise InvalidRequest("A watch file and review hours belong to a continuous task.")
+    if repeat == "continuous":
+        schedule = {"mode": repeat, "max_cycles": None}
+        if watch_file is not None:
+            schedule["watch_file"] = str(_watch_path(watch_file))
+        if review_hours is not None:
+            if type(review_hours) is not int or not 1 <= review_hours <= 8760:
+                raise InvalidRequest("Review hours must be an integer from 1 to 8760.")
+            schedule["review_hours"] = review_hours
+        return schedule
+    if repeat == "once":
         return {"mode": repeat, "max_cycles": None}
     if repeat.isascii() and repeat.isdecimal():
         try:
@@ -43,6 +56,13 @@ def _schedule(repeat: str) -> dict[str, str | int | None]:
         if limit >= 2:
             return {"mode": "count", "max_cycles": limit}
     raise InvalidRequest("Repeat must be once, continuous, or an integer of at least 2.")
+
+
+def _watch_path(path: Path) -> Path:
+    path = Path(os.path.abspath(path))
+    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+        raise InvalidRequest("The watch file must be an existing regular file (not a link).")
+    return path
 
 
 def create_task(
@@ -55,12 +75,14 @@ def create_task(
     scope: str | None = None,
     repeat: str = "once",
     attachments: Sequence[Path] = (),
+    watch_file: Path | None = None,
+    review_hours: int | None = None,
 ) -> str:
     if not request.strip():
         raise InvalidRequest("Request must contain non-whitespace text.")
     if effort not in EFFORTS or format not in FORMATS or priority not in PRIORITIES:
         raise InvalidRequest("Invalid effort, format, or priority.")
-    schedule = _schedule(repeat)
+    schedule = _schedule(repeat, watch_file, review_hours)
     task_id = str(uuid4())
     record = {
         "request": request, "status": "created",

@@ -66,10 +66,10 @@ def submit_task(
         "source_root": str(root),
     }
 
+    if cycle > 1 and not _valid_uuid4(root_slice_id):
+        raise SubmissionError("A cycle after the first needs a root slice ID in UUID v4 form.")
+    require_prepared(task_directory(data_dir, task_id), task, cycle, root_slice_id)
     if cycle > 1:
-        if not _valid_uuid4(root_slice_id):
-            raise SubmissionError("A cycle after the first needs a root slice ID in UUID v4 form.")
-        require_prepared(task_directory(data_dir, task_id), task, cycle, root_slice_id)
         open_cycle_state(task_directory(data_dir, task_id), cycle)
     with lock_initial_submission(data_dir, task_id, cycle) as workspace:
         saved = workspace.load()
