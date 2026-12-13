@@ -7,6 +7,7 @@ import sys
 
 from ..failpoint import validate
 from .dispatch import add_dispatch_parser, dispatch_command
+from .stop import add_stop_parsers, stop_command
 from .review import add_review_parser, now, reason_suffix, review_command
 from ..workspace import load_ops
 from ..workflow import (
@@ -72,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     create.add_argument("--review-hours", type=int)
     add_review_parser(commands)
     add_dispatch_parser(commands)
+    add_stop_parsers(commands)
     commands.add_parser("show").add_argument("task_id")
     submit = commands.add_parser("submit")
     submit.add_argument("task_id")
@@ -110,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         return review_command(args)
     if args.command == "dispatch":
         return dispatch_command(args)
+    if args.command in ("stop", "drain"):
+        return stop_command(args)
     if args.command == "check-sources":
         return _check_sources(args)
     try:
