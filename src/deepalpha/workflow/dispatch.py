@@ -15,6 +15,7 @@ from ..workspace import (
     lock_tree, regenerate_index, release, reserve, settle, task_directory,
 )
 from .allocation import choose
+from .events import sync_events
 from .kinds import unsupported_reason
 from .multi_cycle import run_continuous, run_counted
 from .register import AdvanceError, find_slice, next_prepared, register_prepared
@@ -44,6 +45,7 @@ def _pass_one(data_dir, task_id, o) -> dict:
     ops = load_ops(directory)
     if reason is not None:
         return {"excluded": reason}
+    sync_events(directory, task_id)  # a crash between a record and its notification is repaired by the next pass
     if is_stopped(directory) or (ops or {}).get("status") == "stopped":
         return {"excluded": "stopped"}
     root = InitialSubmission(directory, cycle=1).load()

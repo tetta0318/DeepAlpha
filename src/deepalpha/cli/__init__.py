@@ -12,7 +12,7 @@ from .review import add_review_parser, now, reason_suffix, review_command
 from ..workspace import load_ops
 from ..workflow import (
     EFFORTS, FORMATS, check_catalog, PRIORITIES, InvalidRequest, InvalidTaskId,
-    GleanerError, advance_tree, run_task, show_tree, collect_task, create_task, show_task, submit_task,
+    GleanerError, advance_tree, run_task, show_tree, collect_task, create_task, show_task, submit_task, task_events,
 )
 
 
@@ -75,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     add_dispatch_parser(commands)
     add_stop_parsers(commands)
     commands.add_parser("show").add_argument("task_id")
+    commands.add_parser("events").add_argument("task_id")
     submit = commands.add_parser("submit")
     submit.add_argument("task_id")
     submit.add_argument("--gleaner-config", required=True, type=Path)
@@ -129,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
             print(task_id)
         elif args.command == "show":
             print(json.dumps(show_task(args.data_dir, args.task_id)))
+        elif args.command == "events":
+            print(json.dumps(task_events(args.data_dir, args.task_id), ensure_ascii=False))
         elif args.command == "submit":
             response = submit_task(
                 args.data_dir, args.task_id, config=args.gleaner_config,

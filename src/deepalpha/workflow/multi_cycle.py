@@ -12,12 +12,13 @@ from uuid import uuid4
 from ..failpoint import failpoint
 from ..gleaner import SubmissionError, submission_target
 from ..workspace import (
-    InitialSubmission, is_stopped, load_ops, load_task, lock_ops, new_ops, save_ops, task_directory,
+    InitialSubmission, is_stopped, load_ops, load_task, lock_ops, new_ops, refresh_context, save_ops, task_directory,
 )
 from .catalog import check_sources
+from .events import sync_events
 from .handoff import prepare_cycle_inputs
 from .report import close_cycle
-from .review import due_time, open_review_cycle, periodic_review, review_hours, utc_now
+from .review import due_time, format_utc, open_review_cycle, periodic_review, review_hours, utc_now
 from .run import RunError, run_cycle_at
 
 MAX_COUNT = 3
@@ -45,6 +46,7 @@ def _open_next(data_dir, task_id, directory, ops, target):
     ops.update(current_cycle=transition["cycle"], status="active", reason=None, transition=None, target=target)
     save_ops(directory, ops)
     failpoint("ops.cycle_opened")
+    refresh_context(directory)
     return ops
 
 
@@ -74,6 +76,7 @@ def _settle(directory, number, hours=None):
         _refuse_stopped(directory)
         ops = load_ops(directory)
         if ops["last_closed_cycle"] is not None and ops["last_closed_cycle"] >= number:
+            sync_events(directory, directory.name)
             return ops
         outcome = _state(directory, number)["outcome"]
         ops.update(status=outcome["task_status"], reason=outcome["reason"], last_closed_cycle=number)
@@ -81,16 +84,25 @@ def _settle(directory, number, hours=None):
             ops["next_review_at"] = due_time(outcome["closed_at"], hours)
         save_ops(directory, ops)
         failpoint("ops.closed")
+        refresh_context(directory)
+        sync_events(directory, directory.name)
         return ops
 
 
 def _fail(directory, exc):
-    """Record the terminal failure of the tree; a stop that came first stays in force."""
+    """Record the terminal failure of the tree; a stop that came first stays in force.
+
+    The first failure of a cycle is pinned with its time in ``failed``; a later write never changes it.
+    """
     with lock_ops(directory):
         _refuse_stopped(directory)
         ops = load_ops(directory)
+        if (ops.get("failed") or {}).get("cycle") != ops["current_cycle"]:
+            ops["failed"] = {"cycle": ops["current_cycle"], "reason": str(exc), "at": format_utc(utc_now())}
         ops.update(status="failed", reason=str(exc))
         save_ops(directory, ops)
+    refresh_context(directory)
+    sync_events(directory, directory.name)
 
 
 def _target(directory, config, project_id):
@@ -143,6 +155,7 @@ def run_counted(
         raise SubmissionError(f"A repeat count of {schedule['max_cycles']} is not supported.",
                               code="cycle_count_unsupported")
     directory = task_directory(data_dir, task_id)
+    sync_events(directory, task_id)
     left, total = max_steps, 0
     while True:
         config_, project, target = _target(directory, config, project_id)
@@ -211,6 +224,7 @@ def run_continuous(
     if task["schedule"]["mode"] != "continuous":
         raise SubmissionError("A continuous run requires a continuous task.")
     directory = task_directory(data_dir, task_id)
+    sync_events(directory, task_id)
     config_, project, target = _target(directory, config, project_id)
     ops = load_ops(directory)
     status = (ops or {}).get("status")
