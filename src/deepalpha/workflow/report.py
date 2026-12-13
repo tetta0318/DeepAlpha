@@ -83,6 +83,9 @@ def close_cycle(data_dir: Path, task_id: str, cycle: int = 1, clock=None) -> dic
         fetches = verify_records(directory, state) if version2 else {}  # before anything is written
         decision = _root_decision(workspace, state, root)
         labels = {item["path"]: item["name"] for item in task["attachments"]}
+        material = (state.get("origin") or {}).get("material")
+        if material:  # the review source of this cycle is an original like an attachment
+            labels[material["path"]] = f"見直しの新資料: {material.get('name') or 'review-source.md'}"
         if version2:
             labels.update(page_labels(state, fetches))
         rows = _evidence(workspace, state, labels, decision)
@@ -90,7 +93,7 @@ def close_cycle(data_dir: Path, task_id: str, cycle: int = 1, clock=None) -> dic
             raise InvalidTaskRecord("cycle_evidence_unreachable")
         decision_path = f"cycles/{number}/slices/{root['slice_id']}/decision.md"
         acquired = acquired_view(directory, state, decision, fetches, labels) if version2 else None
-        text = render_report(task, decision, rows, decision_path, acquired, number, (state.get("origin") or {}).get("material"))
+        text = render_report(task, decision, rows, decision_path, acquired, number, material)
         closed = cycle["status"] == "closed"
         digest = write_report(directory, text, verify_only=closed, cycle=number)
         failpoint("report.written")
