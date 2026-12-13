@@ -36,7 +36,8 @@ _replace_json = replace_json
 
 
 _SLICE_FILES = {"spec.json", "brief.md", "decision.json", "decision.md", "next.json", "rejection.json",
-                "submission.json", "collection.json", "result.md"}
+                "submission.json", "collection.json", "result.md",
+                "handoff.md", "review-source.md"}
 
 
 class InitialSubmission(FetchFiles):

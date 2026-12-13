@@ -117,18 +117,19 @@ class Scenario:
         artifact["fields"]["decision_json"] = json.dumps(decision)
         put(file, artifact)
 
-    def complete(self, sid, action=None, children=(), summary="Verified.", source=-1, answer="Final answer"):
+    def complete(self, sid, action=None, children=(), summary="Verified.", source=-1, answer="Final answer",
+                 open_questions=()):
         record = self.submission(sid)
         payload = record["submission"]["payload"]
         refs = payload["sources"]
         evidence = refs[source]
         decision = {"decision_version": 2 if self.v2 else 1, "action": action, "title": "Decision",
-                    "reasoning": "Reviewed.", "open_questions": [],
+                    "reasoning": "Reviewed.", "open_questions": list(open_questions),
                     "evidence": [{"source": evidence, "note": "Evidence"}]}
         if action == "spawn":
             decision["children"] = [
                 {"key": f"q{i}", "kind": kind, "question": question, "expected_output": "Measure",
-                 "completion_criteria": "Cite evidence", "inputs": [refs[index]] if index is not None else [],
+                 "completion_criteria": "Cite evidence", "inputs": [refs[i] for i in (index if isinstance(index, tuple) else (index,))] if index is not None else [],
                  **({"request": extra[0]} if extra else {})}  # an acquire child carries its request
                 for i, (kind, question, index, *extra) in enumerate(children)]
         elif action == "answer":

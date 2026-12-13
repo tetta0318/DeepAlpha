@@ -22,6 +22,8 @@ class Exit(Exception):
 
 
 def assert_locked(root, task, cycle="1"):
+    if cycle == "auto":  # a run that crosses cycles: the lock checked is the published cycle's
+        cycle = str(json.loads((root / "data/tasks" / task / "ops.json").read_text())["current_cycle"])
     with (root / "data/tasks" / task / "cycles" / cycle / ".submit.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

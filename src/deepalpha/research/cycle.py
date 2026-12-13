@@ -21,6 +21,7 @@ _BRANCH = "回答に結論、反証とその影響、根拠、未確認点を入
 _EVIDENCE_V2 = "事実の根拠には添付か取得したページ、またはそれらに到達する子の結果を evidence に挙げる。brief、検索結果、失敗理由、前回の方針だけを事実の出典にしない。"
 _ACQUIRE = "資料が足りなければ、種類 acquire の子で情報源から1件ずつ取得する。手掛かりがなければ検索か起点の URL から始め、取得したページのリンクをたどる。取得したページの内容を確かめるには、そのページを inputs に持つ調査の葉を作る。取得できなかった資料は理由とともに未確認点に残す。"
 _CLAIMS = "回答では主張ごとに claims を書く。取得資料か添付に書かれた事実は basis を fact にして資料を sources に挙げ、それ以外の推論・評価は inference にする。検索結果だけを事実の根拠にしない。"
+_OPEN = "open_questions には、結論・順位・採否を左右し、次の周で調べるべき問いだけを置く。軽微な留保は answer に書き、重要な問いが残らなければ空にする。"
 EVIDENCE_V2, CLAIMS_V2 = _EVIDENCE_V2, _CLAIMS
 _PLANNING = [
     "順序、比較軸、使える資料、結果で何を判断するかを reasoning に書く。",
@@ -34,7 +35,7 @@ _SUMMARY = [
 ]
 
 
-def _v2(spec: dict, role: str, effort: str, output_format: str) -> dict:
+def _v2(spec: dict, role: str, effort: str, output_format: str, multi: bool = False) -> dict:
     """Apply a role of the acquisition cycle (spec_version 2); the order follows the design table."""
     def kinds(*names):
         return [k for k in names if k != "research" or spec["child_inputs"]]
@@ -65,7 +66,7 @@ def _v2(spec: dict, role: str, effort: str, output_format: str) -> dict:
         else:
             spec.update(allowed_actions=["spawn", "answer", "stop"],
                         allowed_child_kinds=kinds("research", "thought", "acquire"),
-                        completion=[*_SUMMARY, *common, _ACQUIRE, _CLAIMS])
+                        completion=[*_SUMMARY, *common, _ACQUIRE, _CLAIMS, *([_OPEN] if multi else [])])
     elif role == "branch":
         done = list(spec["completion"])
         if _BRANCH not in done:
@@ -77,14 +78,17 @@ def _v2(spec: dict, role: str, effort: str, output_format: str) -> dict:
     return spec
 
 
-def cycle_spec(base: dict, *, role: str, effort: str, output_format: str) -> dict:
-    """Return a validated role-specific spec from root_thought_spec, child_spec or resume_spec."""
+def cycle_spec(base: dict, *, role: str, effort: str, output_format: str, multi: bool = False) -> dict:
+    """Return a validated role-specific spec from root_thought_spec, child_spec or resume_spec.
+
+    ``multi`` (a counted or continuous task) appends the open-questions rule to the root summary.
+    """
     spec = dict(base)
     expected_kind = "research" if role == "research_leaf" else "thought"
     if spec["kind"] != expected_kind:
         raise SliceSpecError(f"The {role} role requires a {expected_kind} slice.")
     if spec["spec_version"] == 2:
-        return validate_spec(_v2(spec, role, effort, output_format))
+        return validate_spec(_v2(spec, role, effort, output_format, multi))
 
     if role == "root_preliminary":
         spec.update(allowed_actions=["spawn"], allowed_child_kinds=["thought"], completion=[
@@ -115,6 +119,8 @@ def cycle_spec(base: dict, *, role: str, effort: str, output_format: str) -> dic
                 "測定値自体がなければ影響と必要な追加資料を未確認点に書く。続行できなければ確認範囲と終了理由を残す。",
             ])
         spec["completion"].extend([_EFFORT[effort], _FORMAT[output_format], _EVIDENCE])
+        if multi and role == "root_summary":
+            spec["completion"].append(_OPEN)
     elif role == "branch":
         if _BRANCH not in base["completion"]:
             spec["completion"] = [*base["completion"], _BRANCH]

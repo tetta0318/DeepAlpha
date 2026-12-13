@@ -322,3 +322,206 @@ class AcquisitionStartTests(TestCase):
         self.start(catalog_bytes())
         self.assertEqual(case.state["single_cycle"]["version"], 2)
         self.assertEqual(saved.read_bytes(), catalog_bytes())
+
+
+# --- 7A-03 to 7A-05: handoff, input budget and evidence reach of a later cycle ---
+import os
+from uuid import uuid4
+
+import test_cycles as tc
+from deepalpha.research import SliceSpecError, validate_spec
+from deepalpha.workflow import RunError, run_cycle_at
+from deepalpha.workflow.handoff import prepare_cycle_inputs
+from deepalpha.workspace import InitialSubmission
+
+QUESTIONS = [f"Q{i:02d}" + "u" * 490 for i in range(20)]  # ASCII keeps the decision under its size cap
+
+
+def long_answer(state, node, material):
+    """Cycle 1 ends with a long answer and 20 open questions; every other slice follows the default script."""
+    action = tc.respond(state, node, material)
+    if node["node_id"] == state["tree"]["root_node_id"] and action[0] == "answer":
+        return "answer", (), "", "A" * 3000, -1, QUESTIONS
+    return action
+
+
+class HandoffBase(tc.CycleBase):
+    script = staticmethod(long_answer)
+
+    def cycle_one(self):
+        result, _ = self.run_cycle_n(1)
+        self.assertEqual(result["status"], "closed")
+        return result
+
+    def first_queue(self):
+        return self.queue_keys()
+
+    def paths(self, number, root):
+        return InitialSubmission(self.case.directory, cycle=number)
+
+
+class HandoffTests(HandoffBase):
+    def test_7a03_handoff_input_order_hashes_and_no_foreign_input(self):
+        case = self.case
+        report = self.cycle_one()
+        root = str(uuid4())
+        origin = prepare_cycle_inputs(self.data, case.task, 2, root)
+        path = case.directory / origin["handoff"]["path"]
+        data = path.read_bytes()
+        self.assertEqual(origin["handoff"]["path"], f"cycles/2/slices/{root}/handoff.md")
+        self.assertLessEqual(len(data), 64 * 1024)
+        self.assertEqual((hashlib.sha256(data).hexdigest(), len(data)), (origin["handoff"]["sha256"], origin["handoff"]["bytes"]))
+        text = data.decode()
+        self.assertIn("A" * 2000, text)
+        self.assertNotIn("A" * 2001, text)
+        self.assertTrue(all(q in text for q in QUESTIONS))
+        previous = origin["previous"]
+        self.assertEqual(previous["report"]["sha256"], report["report_sha256"])
+        for key in ("report", "decision", "result"):  # the references match the original bytes
+            self.assertEqual(previous[key]["sha256"],
+                             hashlib.sha256((case.directory / previous[key]["path"]).read_bytes()).hexdigest())
+            self.assertIn(previous[key]["sha256"], text if key != "result" else previous[key]["sha256"])
+        self.assertEqual(prepare_cycle_inputs(self.data, case.task, 2, root), origin)  # idempotent
+        second, _ = self.run_cycle_n(2, root)
+        self.assertEqual(second["status"], "closed")
+        state = case.state
+        entry = next(s for s in state["slices"] if s["slice_id"] == root)
+        names = [i["role"] for i in entry["inputs"]]
+        self.assertEqual(names, ["brief", "attachment", "material"])
+        self.assertEqual(entry["inputs"][2]["path"], origin["handoff"]["path"])
+        preliminary = state["nodes"][state["single_cycle"]["preliminary_node_id"]]
+        self.assertEqual(preliminary["inputs"], state["nodes"][root]["inputs"])  # attachment, then the handoff
+        for item in state["slices"]:  # no direct input of cycle 1, in any slice
+            self.assertTrue(all(not i["path"].startswith("cycles/1/") for i in item["inputs"]))
+        before = tc.tree_hashes(case.directory / "cycles/2")
+        self.assertEqual(self.run_cycle_n(2, root)[0]["steps"], 0)  # resume: same order and hashes
+        self.assertEqual(tc.tree_hashes(case.directory / "cycles/2"), before)
+        workspace = self.paths(2, root)
+        with self.assertRaises(InvalidTaskRecord):
+            workspace.input_file(f"cycles/1/slices/{root}/handoff.md")
+        with self.assertRaises(InvalidTaskRecord):
+            workspace.input_file(f"cycles/2/slices/{root}/../../1/report.md")
+        spec = workspace.read_slice_file(root, "spec.json")
+        bad = {**spec, "inputs": [*spec["inputs"][:1], {"path": "cycles/1/report.md", "role": "material", "label": "x"}]}
+        with self.assertRaises(SliceSpecError):
+            validate_spec(bad)
+
+    def test_7a05_modified_previous_report_blocks_the_next_cycle(self):
+        case = self.case
+        self.cycle_one()
+        keys = self.queue_keys()
+        root = str(uuid4())
+        origin = prepare_cycle_inputs(self.data, case.task, 2, root)
+        with (case.directory / "cycles/1/report.md").open("ab") as handle:
+            handle.write(b" ")
+        os.environ["LOCK_CYCLE"] = "2"
+        case.use_cycle(2)
+        with self.assertRaises(SubmissionError) as caught:
+            run_cycle_at(self.data, case.task, 2, root, sleep=lambda s: None, **self.options())
+        self.assertEqual(caught.exception.code, "previous_cycle_invalid")
+        self.assertEqual(self.queue_keys(), keys)  # no registration of cycle 2
+        self.assertFalse((case.directory / "cycles/2/submission.json").exists())
+        with self.assertRaises(SubmissionError) as caught:
+            prepare_cycle_inputs(self.data, case.task, 2, str(uuid4()))
+        self.assertIn(caught.exception.code, ("previous_cycle_invalid", "cycle_transition_conflict"))
+        self.assertEqual(origin["cycle"], 2)
+
+    def test_7a05_missing_report_and_unclosed_cycle_are_invalid(self):
+        case = self.case
+        self.cycle_one()
+        (case.directory / "cycles/1/report.md").unlink()
+        with self.assertRaises(SubmissionError) as caught:
+            prepare_cycle_inputs(self.data, case.task, 2, str(uuid4()))
+        self.assertEqual(caught.exception.code, "previous_cycle_invalid")
+        with self.assertRaises(SubmissionError) as caught:  # cycle 2 never closed
+            prepare_cycle_inputs(self.data, case.task, 3, str(uuid4()))
+        self.assertEqual(caught.exception.code, "previous_cycle_invalid")
+
+    def test_7a05_handoff_alone_is_not_evidence(self):
+        case = self.case
+
+        self.cycle_one()
+        root = str(uuid4())
+        prepare_cycle_inputs(self.data, case.task, 2, root)
+        # An answer citing only the handoff is stalled.
+        def handoff_only(state, node, material):
+            if node["node_id"] == state["tree"]["root_node_id"] and node["round"] >= 3:
+                return "answer", (), "", "結論", 2, ()  # position 2 is the handoff (brief, attachment, handoff)
+            return tc.respond(state, node, material)
+
+        self.script = handoff_only
+        with self.assertRaises(RunError) as caught:
+            self.run_cycle_n(2, root)
+        self.assertIn("cycle_evidence_unreachable", str(caught.exception))
+        self.assertFalse((case.cycle / "report.md").exists())
+
+    def test_7a05_attachment_evidence_reaches_the_original(self):
+        case = self.case
+        self.cycle_one()
+        root = str(uuid4())
+        prepare_cycle_inputs(self.data, case.task, 2, root)
+        second, _ = self.run_cycle_n(2, root)
+        report = (case.cycle / "report.md").read_text()
+        self.assertIn("attachments/1/", report)  # the attachment is reachable from the report
+        self.assertNotIn("handoff.md", report)
+
+
+class InputBudgetTests(tc.CycleBase):
+    attach = 36
+
+    def branches(self, extra):
+        def script(state, node, material):
+            if node["node_id"] == state["tree"]["root_node_id"]:
+                if node["round"] == 1:
+                    return "spawn", [("thought", "前調査", tuple(range(1, 1 + len(node["inputs"]))))], "", None
+                if node["round"] == 2:
+                    return "spawn", [("thought", f"枝{i}", 1) for i in range(10)], "", None
+                if node["round"] == 3 and extra:
+                    return "spawn", [("thought", "追加", 1)], "", None
+                return "answer", (), "", "結論", -1, ()
+            if node["question"] == "前調査":
+                return "answer", (), "", "背景を確認した。", -1, ()
+            return "answer", (), "", "検討した。", -1, ()
+        return script
+
+    def test_7a04_fifty_inputs_register(self):
+        case = self.case
+        self.script = self.branches(False)
+        self.assertEqual(self.run_cycle_n(1)[0]["status"], "closed")
+        root = str(uuid4())
+        prepare_cycle_inputs(self.data, case.task, 2, root)
+        self.assertEqual(self.run_cycle_n(2, root)[0]["status"], "closed")
+        state = case.state
+        last = state["nodes"][root]["slice_id"]
+        entry = next(s for s in state["slices"] if s["slice_id"] == last)
+        self.assertEqual(len(entry["inputs"]), 50)  # brief + 36 + handoff + decision + 11 children
+        record = json.loads(((case.cycle / "slices" / last) / "submission.json").read_text())
+        self.assertEqual(len(record["submission"]["payload"]["sources"]), 50)
+
+    def test_7a04_37_attachments_are_refused_before_any_registration(self):
+        extra = self.case.root / "extra.md"
+        extra.write_text("x")
+        task = create_task(self.data, "多すぎる添付", repeat="2", attachments=[self.case.source] * 37)
+        with self.assertRaises(SubmissionError) as caught:
+            run_cycle_at(self.data, task, 1, task, config=self.case.config, project_id="test", command=FAKE,
+                         sleep=lambda s: None)
+        self.assertEqual(caught.exception.code, "cycle_input_budget")
+        self.assertFalse((self.case.root / "queue.json").exists())
+        self.assertFalse((self.data / "tasks" / task / "cycles/1/submission.json").exists())
+
+    def test_7a04_one_more_child_is_bundled_by_digest_and_traceable(self):
+        case = self.case
+        self.script = self.branches(True)
+        self.assertEqual(self.run_cycle_n(1)[0]["status"], "closed")
+        root = str(uuid4())
+        prepare_cycle_inputs(self.data, case.task, 2, root)
+        self.assertEqual(self.run_cycle_n(2, root)[0]["status"], "closed")
+        state = case.state
+        digests = [n for n in state["nodes"].values() if "digest_of" in n]
+        self.assertTrue(digests)
+        for entry in state["slices"]:
+            self.assertLessEqual(len(entry["inputs"]), 50)
+        members = [m for d in digests for m in d["digest_of"]["members"]]
+        self.assertTrue(members)
+        for member in members:  # the original results stay on disk
+            self.assertTrue((case.directory / state["nodes"][member]["result_path"]).is_file())

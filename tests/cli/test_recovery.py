@@ -95,7 +95,7 @@ class RecoveryTests(unittest.TestCase):
                     job.result()
 
     def test_5a03_stop_sweep(self):
-        names = sorted(p for p in POINTS if not p.startswith(("submit.", "acquire.")) and p != "advance.digests_planned")
+        names = sorted(p for p in POINTS if not p.startswith(("submit.", "acquire.", "ops.")) and p != "advance.digests_planned")
         combinations = list(product(names, CONDITIONS, (1, 2)))
 
         def exercise(combo):

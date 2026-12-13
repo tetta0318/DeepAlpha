@@ -6,22 +6,36 @@ from pathlib import Path
 import sys
 
 from ..failpoint import validate
+from ..workspace import load_ops
 from ..workflow import (
     EFFORTS, FORMATS, check_catalog, PRIORITIES, InvalidRequest, InvalidTaskId,
-    GleanerError, advance_tree, run_cycle, show_tree, collect_task, create_task, show_task, submit_task,
+    GleanerError, advance_tree, run_task, show_tree, collect_task, create_task, show_task, submit_task,
 )
+
+
+_REASONS = ("cycle_count_unsupported", "previous_cycle_invalid", "cycle_input_budget", "cycle_transition_conflict",
+            "submission_target_conflict", "handoff_too_large", "cycle_not_prepared")
+
+
+def _reason(args, exc) -> str:
+    """Name the reason, task and cycle of a failure of the multi-cycle operations (stderr only)."""
+    code = getattr(exc, "code", None)
+    if code not in _REASONS:
+        return ""
+    ops = load_ops(args.data_dir / "tasks" / args.task_id) if (args.data_dir / "tasks" / args.task_id).is_dir() else None
+    return f" [reason={code} task={args.task_id} cycle={ops['current_cycle'] if ops else 1}]"
 
 
 def _run(args) -> int:
     try:
         sources = args.sources.read_bytes() if args.sources else None
-        result = run_cycle(
+        result = run_task(
             args.data_dir, args.task_id, config=args.gleaner_config, project_id=args.project_id,
             command=args.gleaner_command, max_steps=args.max_steps, poll_seconds=args.poll_seconds,
             catalog=sources,
         )
     except (OSError, ValueError, GleanerError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(f"Error: {exc}{_reason(args, exc)}", file=sys.stderr)
         return 1
     print(json.dumps(result))
     for item in result.get("attention", ()):
@@ -44,6 +58,14 @@ def _check_sources(args) -> int:
     return 0
 
 
+def _tree(args) -> dict:
+    """Show the tree of the published cycle by default; an older cycle never moves context.md."""
+    ops = load_ops(args.data_dir / "tasks" / args.task_id) if (args.data_dir / "tasks" / args.task_id).is_dir() else None
+    current = ops["current_cycle"] if ops else 1
+    cycle = current if args.cycle is None else args.cycle
+    return show_tree(args.data_dir, args.task_id, cycle, update_context=cycle == current)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m deepalpha")
     parser.add_argument("--data-dir", required=True, type=Path)
@@ -54,7 +76,8 @@ def main(argv: list[str] | None = None) -> int:
     create.add_argument("--format", choices=FORMATS, default="report")
     create.add_argument("--priority", choices=PRIORITIES, default="normal")
     create.add_argument("--scope")
-    create.add_argument("--repeat", default="once")
+    create.add_argument("--repeat")
+    create.add_argument("--cycles", type=int, choices=(1, 2, 3))
     create.add_argument("--attach", action="append", type=Path, default=[])
     commands.add_parser("show").add_argument("task_id")
     submit = commands.add_parser("submit")
@@ -74,7 +97,9 @@ def main(argv: list[str] | None = None) -> int:
     check = commands.add_parser("check-sources")
     check.add_argument("--sources", required=True, type=Path)
     check.add_argument("--url", action="append", default=[])
-    commands.add_parser("tree").add_argument("task_id")
+    tree = commands.add_parser("tree")
+    tree.add_argument("task_id")
+    tree.add_argument("--cycle", type=int)
     for name in ("advance", "collect"):
         subparser = commands.add_parser(name)
         subparser.add_argument("task_id")
@@ -92,9 +117,12 @@ def main(argv: list[str] | None = None) -> int:
         return _check_sources(args)
     try:
         if args.command == "create":
+            if args.repeat is not None and args.cycles is not None:
+                parser.error("--repeat and --cycles cannot be combined")
+            repeat = (args.repeat if args.repeat is not None else "once") if args.cycles is None else ("once" if args.cycles == 1 else str(args.cycles))
             task_id = create_task(
                 args.data_dir, args.request, effort=args.effort, format=args.format,
-                priority=args.priority, scope=args.scope, repeat=args.repeat,
+                priority=args.priority, scope=args.scope, repeat=repeat,
                 attachments=args.attach,
             )
             print(task_id)
@@ -107,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(response))
         elif args.command == "tree":
-            print(json.dumps(show_tree(args.data_dir, args.task_id)))
+            print(json.dumps(_tree(args)))
         else:
             action = advance_tree if args.command == "advance" else collect_task
             print(json.dumps(action(args.data_dir, args.task_id, command=args.gleaner_command)))
