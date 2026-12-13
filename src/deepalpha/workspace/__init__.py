@@ -105,7 +105,7 @@ def lock_initial_submission(data_dir: Path, task_id: str, cycle: int = 1) -> Ite
         yield submission
 
 
-from .report import ResultConflict, write_report
+from .report import ResultConflict, write_changes, write_report
 from .tree import (  # noqa: E402
     InvalidTreeRecord, load_state, lock_tree, regenerate_index, save_state, write_result,
 )

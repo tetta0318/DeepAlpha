@@ -8,6 +8,7 @@ from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_state, load_task, lock_tree, regenerate_index,
     save_state, task_directory, write_report,
 )
+from .changes import publish_changes
 from .outcome import outcome_record
 from .evidence import evidence_attachments
 from .report_acquired import acquired_view, page_labels, verify_records
@@ -88,11 +89,12 @@ def close_cycle(data_dir: Path, task_id: str, cycle: int = 1) -> dict:
         failpoint("report.written")
         report = {"path": f"cycles/{number}/report.md", "sha256": digest,
                   "kind": "answered" if status == "answered" else "limited"}
+        changes = publish_changes(directory, task, state, decision, report, closed=closed)  # after the report
         if closed:
             if cycle["report"] != report:
                 raise InvalidTaskRecord("The closed report differs from its record.")
         else:
-            cycle.update(status="closed", report=report)
+            cycle.update(status="closed", report=report, **({"changes": changes} if changes else {}))
             if task["schedule"]["mode"] == "count":  # the outcome is saved with the closing, in one replacement
                 state["outcome"] = outcome_record(directory, state, decision, report, task["schedule"]["max_cycles"])
             save_state(directory, state)
