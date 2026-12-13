@@ -78,6 +78,8 @@ def _inv2(task, out):
         if len(ids) != 1:
             out.append(f"INV-2 node/round/attempt {key} has {len(ids)} slices")
     for node_id, node in state["nodes"].items():
+        if node["kind"] == "acquire":
+            continue  # acquire nodes have no slices; see _inv_acquire
         rounds = sorted({r for n, r, _ in by_key if n == node_id})
         if not rounds and node["status"] in ("abandoned", "pending", "stalled"):
             continue  # never prepared
@@ -169,6 +171,48 @@ def _inv7(task, out):
             out.append(f"INV-7 slice {entry['slice_id']} submission.json has {saved}, state has {entry['gleaner_task_id']}")
 
 
+def _inv_acquire(task, out):
+    """INV-A1..A3: no stray fetch directory, no duplicate node/attempt, retrieved fetches have matching hashes."""
+    fetches = task.state.get("fetches", [])
+    ids = [f["fetch_id"] for f in fetches]
+    base = task.cycle / "fetches"
+    for path in sorted(base.iterdir()) if base.is_dir() else ():
+        if path.name not in ids:
+            out.append(f"INV-A1 fetch directory {path.name} is absent from the state")
+    if len(set(ids)) != len(ids):
+        out.append("INV-A2 a fetch ID is recorded twice")
+    pairs = [(f["node_id"], f["attempt"]) for f in fetches]
+    if len(set(pairs)) != len(pairs):
+        out.append("INV-A2 a node/attempt pair is recorded twice")
+    for node_id, node in task.state["nodes"].items():
+        if node["kind"] == "acquire" and (node["fetch_id"] not in ids and node["status"] != "pending"):
+            out.append(f"INV-A2 acquire node {node_id} points at an unrecorded fetch")
+    for f in fetches:
+        directory = base / f["fetch_id"]
+        if f["status"] != "retrieved":
+            continue
+        fetch_json = directory / "fetch.json"
+        if not fetch_json.is_file() or _sha(fetch_json) != f["fetch_sha256"]:
+            out.append(f"INV-A3 fetch {f['fetch_id']} fetch.json differs from fetch_sha256")
+            continue
+        record = _json(fetch_json)
+        for name, key in (("body.bin", "body_sha256"), ("text.md", "text_sha256")):
+            if not (directory / name).is_file() or _sha(directory / name) != record[key]:
+                out.append(f"INV-A3 fetch {f['fetch_id']} {name} differs from {key}")
+
+
+def acquire_violations(root, directory):
+    """INV-A1..A3 and the result files of terminal nodes, for a task that is still running."""
+    task, out = Task(root, directory), []
+    _inv_acquire(task, out)
+    for node_id, node in task.state["nodes"].items():
+        if node["kind"] == "acquire" and node["status"] in ("answered", "failed") and node["result_sha256"]:
+            path = task.directory / node["result_path"]
+            if not path.is_file() or _sha(path) != node["result_sha256"]:
+                out.append(f"INV-A3 acquire node {node_id} lost or changed its result")
+    return out
+
+
 def shape(state):
     """The tree without node IDs: question, kind, status, rounds, attempts, then the children."""
     def walk(node_id):
@@ -194,7 +238,7 @@ def reference_of(root, directory):
 def violations(root, directory, final="normal", reference=None):
     """Return the broken invariants for a normal or abnormal (failed/stalled tree) end."""
     task, out = Task(root, directory), []
-    for check in (_inv1, _inv5, _inv7):
+    for check in (_inv1, _inv5, _inv7, _inv_acquire):
         check(task, out)
     _inv2(task, out)
     _inv3(task, out, final)

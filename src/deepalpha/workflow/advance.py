@@ -10,7 +10,7 @@ from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_state, load_task, lock_tree,
     regenerate_index, save_state, task_directory, write_result,
 )
-from . import tree
+from . import acquire, tree
 from .digest import add_digests, plan_digests
 from .catalog import load_catalog, spec_version
 from .cycle import apply_cycle_decision, cycle_role, round_spec, thought_root_spec
@@ -139,7 +139,7 @@ def _take_results(directory, state, collections):
         state = tree.collect_node(state, record)
     state = tree.abandon_blocked(state)
     for node in state["nodes"].values():
-        if not node["result_path"] or node["result_sha256"]:
+        if not node["result_path"] or node["result_sha256"] or node["kind"] == "acquire":
             continue
         sid = node["slice_id"]
         facts = {}
@@ -250,9 +250,10 @@ def _register(directory, state, command):
     return state, registered, errors
 
 
-def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner") -> dict:
+def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner", fetcher=None) -> dict:
     """Collect, apply, prepare and register once under the cycle lock.
 
+    ``fetcher`` runs acquire nodes (at most four per call); by default the cycle's own Fetcher is built.
     Slice-level Gleaner failures do not stop the other slices; they are raised together
     as AdvanceError after the state and index are saved.
     """
@@ -263,6 +264,7 @@ def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
         root, state = _open_tree(directory, task)
         collections, errors = _collect(directory, task, root, state, command)
         state = _take_results(directory, state, collections)
+        state = acquire.settle(directory, state)  # results of acquire nodes finalized before a stop
         state, resumable = _judge_parents(directory, state)
         for node_id in state["nodes"]:
             if state["nodes"][node_id]["status"] == "waiting_children" and node_id not in resumable:
@@ -272,6 +274,7 @@ def advance_tree(data_dir: Path, task_id: str, *, command: str = "gleaner") -> d
                     state = _prepare(directory, task, root, state, node_id, catalog)
                 except GleanerError as exc:
                     errors.append(_error("prepare", node_id, exc))
+        state = acquire.step(directory, state, catalog, fetcher)
         state, registered, register_errors = _register(directory, state, command)
         errors.extend(register_errors)
         regenerate_index(directory, state)

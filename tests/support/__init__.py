@@ -57,7 +57,8 @@ class Scenario:
 
     def cli(self, *args, check=True, stop="", ids=(), stop_at=None):
         env = {**os.environ, "PYTHONPATH": str(HERE.parents[1] / "src"),
-               "LOCK_TASK": getattr(self, "task", ""), "STOP_AFTER": stop, "TEST_IDS": json.dumps(ids)}
+               "LOCK_TASK": getattr(self, "task", ""), "STOP_AFTER": stop, "TEST_IDS": json.dumps(ids),
+               **getattr(self, "env", {})}
         if stop_at is None:
             env.pop("DEEPALPHA_STOP_AT", None)
         else:
@@ -119,8 +120,9 @@ class Scenario:
         if action == "spawn":
             decision["children"] = [
                 {"key": f"q{i}", "kind": kind, "question": question, "expected_output": "Measure",
-                 "completion_criteria": "Cite evidence", "inputs": [refs[index]] if index is not None else []}
-                for i, (kind, question, index) in enumerate(children)]
+                 "completion_criteria": "Cite evidence", "inputs": [refs[index]] if index is not None else [],
+                 **({"request": extra[0]} if extra else {})}  # an acquire child carries its request
+                for i, (kind, question, index, *extra) in enumerate(children)]
         elif action == "answer":
             decision["answer"] = answer
             if self.v2:

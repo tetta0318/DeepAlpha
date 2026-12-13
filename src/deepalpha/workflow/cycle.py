@@ -115,8 +115,6 @@ def evidence_reachable(directory, state, sources):
 
 def _root_violation(directory, state, plan, root):
     """Return a stall reason for a purpose-specific violation before applying a plan."""
-    if plan["action"] == "spawn" and any(c["kind"] == "acquire" for c in plan["children"]):
-        return "acquire_unsupported"  # acquire nodes are executed from unit 6A-6 on
     if plan["slice_id"] != root["slice_id"]:
         return None
     if root["round"] == 1 and plan["action"] == "spawn":

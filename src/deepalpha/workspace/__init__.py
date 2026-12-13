@@ -7,18 +7,16 @@ import json
 from pathlib import Path
 import shutil
 import stat
-from tempfile import NamedTemporaryFile
 from uuid import UUID
 
 from ..failpoint import failpoint
+from .atomic import replace_bytes as _replace_bytes, replace_text as _replace_text
+from .errors import InvalidTaskRecord
+from .fetch import FetchFiles, HostRecords
 
 
 class InvalidTaskId(ValueError):
     """The task ID is not in canonical UUID v4 form."""
-
-
-class InvalidTaskRecord(ValueError):
-    """The stored task record is malformed."""
 
 
 def _task_directory(data_dir: Path, task_id: str) -> Path:
@@ -108,28 +106,6 @@ def load_task(data_dir: Path, task_id: str) -> dict[str, object]:
     return {**record, "schedule": schedule, "cycle": 1}
 
 
-def _replace_text(path: Path, text: str) -> None:
-    pending = NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False)
-    temporary = Path(pending.name)
-    try:
-        with pending:
-            pending.write(text)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def _replace_bytes(path: Path, data: bytes) -> None:
-    pending = NamedTemporaryFile(mode="wb", dir=path.parent, delete=False)
-    temporary = Path(pending.name)
-    try:
-        with pending:
-            pending.write(data)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 def _replace_json(path: Path, record: dict[str, object]) -> None:
     _replace_text(path, json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -138,7 +114,7 @@ _SLICE_FILES = {"spec.json", "brief.md", "decision.json", "decision.md", "next.j
                 "submission.json", "collection.json", "result.md"}
 
 
-class InitialSubmission:
+class InitialSubmission(FetchFiles):
     """Store the durable registration and cycle state under one task lock."""
 
     def __init__(self, directory: Path, slice_id: str | None = None) -> None:
@@ -214,6 +190,8 @@ class InitialSubmission:
             return self.attachment(relative)
         if len(parts) == 5 and parts[:3] == ["cycles", "1", "slices"]:
             return self.slice_file(parts[3], parts[4])
+        if len(parts) == 5 and parts[:3] == ["cycles", "1", "fetches"] and parts[4] == "result.md":
+            return self.fetch_file(parts[3], "result.md")
         raise InvalidTaskRecord("Invalid task input reference.")
 
     def _record_path(self, name: str) -> Path:

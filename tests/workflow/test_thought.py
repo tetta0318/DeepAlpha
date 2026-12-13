@@ -1,15 +1,18 @@
 """Round-trip version 2 thoughts through the fake Gleaner (6A-12) and check version 2 digest specs."""
 
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from deepalpha.workflow import create_task, submit_task
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import FAKE, Scenario, catalog_bytes, read
+from support.fake_web import fixture_web
 
 PAGE = {"type": "page", "source": "gov-stats", "url": "https://stats.example.go.jp/table"}
 
@@ -57,12 +60,14 @@ class ThoughtRoundTripTests(V2Base):
         self.assertEqual((record["decision_version"], record["decision"]["decision_version"]), (2, 2))
         self.assertEqual(plan["next_version"], 2)
 
-    def test_acquire_child_is_stored_and_the_thought_stalls(self):  # 6A-12, 6A-5 scope
+    def test_acquire_child_is_stored_and_becomes_a_node(self):  # 6A-12, 6A-6
         case = self.case
         pre = self.preliminary()
         case.complete(pre, "spawn", [("acquire", "人口は？", None)])
         case.edit_decision(pre, lambda d, _: d["children"][0].update(request=PAGE))
-        case.advance()
+        web = fixture_web(case.root, {PAGE["url"]: "<p>人口は多い</p>"})
+        with patch.dict(os.environ, {"DEEPALPHA_WEB_FIXTURE": str(web)}):
+            case.advance()
         directory = case.cycle / "slices" / pre
         record, plan = read(directory / "decision.json"), read(directory / "next.json")
         self.assertEqual((record["decision_version"], record["decision"]["decision_version"]), (2, 2))
@@ -71,10 +76,10 @@ class ThoughtRoundTripTests(V2Base):
         self.assertIn("取得：page https://stats.example.go.jp/table", (directory / "decision.md").read_text())
         state = case.state
         node = state["nodes"][case.node("背景")["node_id"]]
-        self.assertEqual((node["status"], node["reason"]), ("stalled", "acquire_unsupported"))
-        self.assertEqual({n["kind"] for n in state["nodes"].values()}, {"thought"})
-        self.assertNotIn(pre, state["applied_decisions"])
-        self.assertNotIn(state["tree"]["status"], ("failed", "stalled"))
+        self.assertEqual((node["status"], node["reason"]), ("waiting_children", None))
+        self.assertEqual({n["kind"] for n in state["nodes"].values()}, {"thought", "acquire"})
+        self.assertIn(pre, state["applied_decisions"])
+        self.assertEqual(case.node("人口は？")["status"], "answered")
 
     def test_out_of_domain_request_is_rejected_and_retried(self):  # 6A-12
         case = self.case
