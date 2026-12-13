@@ -11,6 +11,7 @@ from uuid import UUID
 from .errors import InvalidTaskRecord
 from .fetch import HostRecords
 from .dispatch import load_dispatch, lock_dispatch, release, reserve, settle
+from .events import EVENT_TYPES, load_events, write_event
 from .ops import load_ops, lock_ops, new_ops, save_ops
 from .stop import attempted_keys, is_stopped, load_drain, load_stop, mark_attempt, publish_stop, save_drain
 from .submission import InitialSubmission, lock_submission, open_cycle_state, read_json as _read_json
@@ -113,7 +114,7 @@ from .review import (  # noqa: E402
     store_source,
 )
 from .tree import (  # noqa: E402
-    InvalidTreeRecord, load_state, lock_tree, regenerate_index, save_state, write_result,
+    InvalidTreeRecord, load_state, lock_tree, refresh_context, regenerate_index, save_state, write_result,
 )
 
 

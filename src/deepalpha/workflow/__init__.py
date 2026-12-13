@@ -13,6 +13,7 @@ from .cycle import cycle_phase, evidence_reachable
 from .acquire import verify_fetch
 from .advance import AdvanceError, advance_tree, show_tree
 from .collect import collect_task
+from .events import list_events
 from .report import close_cycle
 from .review import open_review_cycle, periodic_review, request_review
 from .multi_cycle import run_continuous, run_counted
@@ -23,7 +24,7 @@ from .stop import STOPPED, drain_task, stop_task, stopped_result
 from .submit import submit_task
 
 __all__ = [
-    "dispatch", "stop_task", "drain_task",
+    "dispatch", "stop_task", "drain_task", "task_events",
     "AdvanceError", "request_review", "periodic_review", "open_review_cycle",     "RunError", "verify_fetch", "check_catalog", "run_cycle", "run_cycle_at", "run_counted", "run_continuous", "run_task", "close_cycle", "cycle_phase", "evidence_reachable", "advance_tree", "show_tree", "tree", "EFFORTS", "FORMATS", "PRIORITIES", "InvalidRequest", "InvalidTaskId",
     "InvalidTaskRecord", "GleanerError", "SubmissionError", "collect_task", "create_task", "show_task", "submit_task",
 ]
@@ -138,3 +139,9 @@ def show_task(data_dir: Path, task_id: str) -> dict[str, object]:
                       next_review_at=ops["next_review_at"],
                       pending_source=ops["pending_source"] is not None)
     return record
+
+
+def task_events(data_dir: Path, task_id: str) -> list[dict]:
+    """Return the notifications of a task in order, writing the ones its records imply and that are missing."""
+    load_task(data_dir, task_id)
+    return list_events(task_directory(data_dir, task_id), task_id)

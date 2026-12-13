@@ -19,6 +19,15 @@ DeepAlpha は、調査の目的に沿って候補を広く探し、比較して�
 
 スケジューラは [Gleaner](https://github.com/tetta0318/Gleaner) を使います。DeepAlpha 用の設定例は [config/gleaner.json](config/gleaner.json) です。`~/.config/gleaner/deepalpha/instance.json` にコピーし、実際のパスと契約情報（契約状態ファイル、識別指紋）を設定してください。状態・成果物・作業ツリーは DeepAlpha の外に置きます。コマンドは [Gleaner OPERATIONS](https://github.com/tetta0318/Gleaner/blob/main/OPERATIONS.md) を参照してください。
 
+## 運用（複数周・複数タスク）
+
+詳細は [複数周運用の設計](docs/multi_cycle_ops_v01.md)（CLI、通知、手順の台本）を参照してください。
+
+- 進め方: cron などから `python -m deepalpha --data-dir DIR dispatch --gleaner-config CONFIG --project-id PROJECT` を繰り返し呼びます（間隔は運用側で決めます。`--turns K` で一回の機会数を増やせます）。結果が `idle` なら配るものはありません。途中で終了しても次の呼出しが同じ位置から続きます。
+- 照会: `show ID` は運用状態（`ops_status`）、最新の報告と差分、次の見直し時刻を返します。`events ID` はそのタスクの通知（報告確定、終端失敗、ユーザー停止）を周ごと、同じ周では発生順に JSON で返します。通知は `tasks/<ID>/events/` の不変ファイルで、期限の確認や待機では増えません。欠けた通知は `events` か次の `dispatch` で再生成されます。
+- 停止: `stop ID` で停止を確定し、`drain ID --gleaner-command PATH` で停止時点で登録済みの仕事の状態を照会します。停止後に新しい登録・再送はしません。
+- バックアップ: 単位は `tasks/<ID>/` 全体です。配分位置も戻すなら `DIR/dispatch.json` を加えます。実行中は進行（`dispatch`・`run`）を止めて取得してください。
+
 ## 現在地
 
 接続パイロットでは手動投入と模擬応答による再開・回収を確認しました。実装は CLI でのタスク受付と保存から始めます。[実装計画](docs/implementation_plan.md)を参照してください。

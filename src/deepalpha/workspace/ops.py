@@ -15,6 +15,7 @@ from .errors import InvalidTaskRecord
 
 OPS_KEYS = ("version", "current_cycle", "status", "reason", "last_closed_cycle", "next_review_at",
             "consumed_source", "pending_source", "target", "transition")
+OPTIONAL_KEYS = ("failed",)  # {cycle, reason, at}: the first terminal failure of a cycle, pinned with its time
 STATUSES = ("ready", "active", "next_cycle", "closed", "waiting_review", "failed", "stopped")
 
 
@@ -41,7 +42,7 @@ def load_ops(directory: Path) -> dict | None:
         return None
     except (ValueError, RecursionError) as exc:
         raise InvalidTaskRecord("Invalid ops record.") from exc
-    if (not isinstance(record, dict) or record.get("version") != 1 or set(record) != set(OPS_KEYS)
+    if (not isinstance(record, dict) or record.get("version") != 1 or not set(OPS_KEYS) <= set(record) <= set(OPS_KEYS + OPTIONAL_KEYS)
             or record["status"] not in STATUSES or type(record["current_cycle"]) is not int):
         raise InvalidTaskRecord("Invalid ops record.")
     return record

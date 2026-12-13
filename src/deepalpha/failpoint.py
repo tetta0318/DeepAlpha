@@ -13,7 +13,7 @@ POINTS = frozenset({
     "advance.submitted", "acquire.prepared", "acquire.body_written", "acquire.fetched",
     "acquire.finalized", "acquire.result_written", "report.written", "report.closed",
     "ops.transition_saved", "ops.cycle_prepared", "ops.cycle_opened", "ops.closed",
-    "dispatch.reserved", "dispatch.settled", "stop.recorded",
+    "dispatch.reserved", "dispatch.settled", "stop.recorded", "event.written",
 })
 STOP_EXIT = 86
 _calls: dict[str, int] = {}

@@ -13,6 +13,7 @@ import re
 from tempfile import NamedTemporaryFile
 
 from .errors import check_cycle
+from .ops import load_ops
 from .report import ResultConflict, write_once
 
 _KIND = {"research": "調査", "thought": "思考", "acquire": "取得"}
@@ -246,11 +247,45 @@ def _outline(state: dict, node_id: str, depth: int, lines: list[str]) -> None:
         _outline(state, child, depth + 1, lines)
 
 
+def _ops_lines(directory: Path) -> list[str]:
+    """The operating state of a managed task: cycle, status, waiting reason, latest report and changes."""
+    ops = load_ops(directory)
+    if ops is None:
+        return []
+    lines = [f"- 運用状態: 第{ops['current_cycle']}周 {ops['status']}"]
+    if ops["reason"]:
+        lines.append(f"- 待機理由: {_line(str(ops['reason']))}")
+    last = ops["last_closed_cycle"]
+    if last is not None:
+        lines.append("- 最新の報告: " + _link("", f"cycles/{last}/report.md", "report.md"))
+        if (directory / "cycles" / str(last) / "changes.md").is_file():
+            lines.append("- 最新の差分: " + _link("", f"cycles/{last}/changes.md", "changes.md"))
+    return lines
+
+
+def refresh_context(directory: Path) -> None:
+    """Rewrite context.md of a managed task from ops.json and the tree of its current cycle.
+
+    A cycle that is opened but has no tree yet shows the last closed cycle's tree; nothing is written without ops.json.
+    """
+    ops = load_ops(directory)
+    if ops is None:
+        return
+    for number in (ops["current_cycle"], ops["last_closed_cycle"]):
+        try:
+            state = load_state(directory, number)
+        except (InvalidTreeRecord, OSError, TypeError):
+            continue
+        _replace_bytes(directory / "context.md", _context(directory, state).encode("utf-8"))
+        return
+
+
 def _context(directory: Path, state: dict) -> str:
     cycle, tree = state["cycle"], state["tree"]
     lines = ["# 現在の状況", "", f"- 木の状態: {tree['status']}"]
     if tree.get("reason"):
         lines.append(f"- 理由: {_reason(tree['reason'])[0]}")
+    lines += _ops_lines(directory)
     cycle_record = state.get("single_cycle", {})
     if cycle_record.get("status") == "closed":
         lines.append("- 調査報告: " + _link("", cycle_record["report"]["path"], "report.md"))
