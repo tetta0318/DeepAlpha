@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 
+from ..failpoint import validate
 from ..workflow import (
     EFFORTS, FORMATS, PRIORITIES, InvalidRequest, InvalidTaskId,
     GleanerError, advance_tree, run_cycle, show_tree, collect_task, create_task, show_task, submit_task,
@@ -63,6 +64,11 @@ def main(argv: list[str] | None = None) -> int:
         subparser.add_argument("task_id")
         subparser.add_argument("--gleaner-command", default="gleaner")
     args = parser.parse_args(argv)
+    try:
+        validate()
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     if args.command == "run":
         return _run(args)

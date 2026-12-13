@@ -10,6 +10,8 @@ import stat
 from tempfile import NamedTemporaryFile
 from uuid import UUID
 
+from ..failpoint import failpoint
+
 
 class InvalidTaskId(ValueError):
     """The task ID is not in canonical UUID v4 form."""
@@ -228,6 +230,7 @@ class InitialSubmission:
 
     def save(self, record: dict, metrics: dict | None = None) -> None:
         _replace_json(self._record_path("submission.json"), record)
+        failpoint("workspace.submission_saved")
         state = self.cycle_state()
         entry = next((s for s in state["slices"] if s["slice_id"] == record["slice_id"]), None)
         if entry is None:

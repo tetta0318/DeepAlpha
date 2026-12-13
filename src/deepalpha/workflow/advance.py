@@ -3,6 +3,7 @@
 from pathlib import Path
 from uuid import uuid4
 
+from ..failpoint import failpoint
 from ..gleaner import GleanerError, document_statuses, submission_target
 from ..research import DecisionError, child_spec, resume_spec
 from ..workspace import (
@@ -149,7 +150,9 @@ def _take_results(directory, state, collections):
                 record = collections[sid]
                 facts = {"summary": record["summary"], "sources": [s["attachment"] for s in record["sources"]]}
         node["result_sha256"] = write_result(directory, node, facts)
+        failpoint("advance.result_written")
     save_state(directory, state)
+    failpoint("advance.ingested")
     return state
 
 
@@ -161,6 +164,7 @@ def _prepare(directory, task, root, state, node_id):
     node = state["nodes"][node_id]
     if node["status"] == "stalled":
         node["result_sha256"] = write_result(directory, node)
+        failpoint("advance.result_written")
     else:
         entry = state["slices"][-1]
         workspace = InitialSubmission(directory, sid)
@@ -179,8 +183,10 @@ def _prepare(directory, task, root, state, node_id):
         if source_id and metrics["input_sha256"] != previous["input_sha256"]:
             raise InvalidTaskRecord("Retry inputs differ from the previous attempt.")
         workspace.write_slice_file(sid, "submission.json", record, immutable=True)
+        failpoint("advance.files_prepared")
         entry.update(idempotency_key=record["idempotency_key"], gleaner_task_id=None, **metrics)
     save_state(directory, state)
+    failpoint("advance.prepared")
     return state
 
 
@@ -196,14 +202,17 @@ def _register(directory, state, command):
         record = workspace.load()
         try:
             external_id, _ = register_submission(record, command)
+            failpoint("advance.enqueued")
         except GleanerError as exc:
             errors.append(_error("register", sid, exc))
             continue
         workspace.write_slice_file(sid, "submission.json", {**record, "gleaner_task_id": external_id},
                                    immutable=False)
+        failpoint("advance.id_recorded")
         entry["gleaner_task_id"] = external_id
         state = tree.mark_submitted(state, sid)
         save_state(directory, state)
+        failpoint("advance.submitted")
         registered.append(sid)
     return state, registered, errors
 

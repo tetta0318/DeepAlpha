@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from ..failpoint import failpoint
 from ..gleaner import GleanerError, document_result, document_status
 from ..research import validate_spec
 from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission
@@ -71,6 +72,8 @@ def collect_slice(workspace, task, command, status=None):
         result_summary["kind"] = kind
     if status["status"] != "completed":
         workspace.save_collection(result_summary)
+        if status["status"] == "failed":
+            failpoint("collect.committed")
         return result_summary
 
     payload = submitted.get("payload")
@@ -105,4 +108,5 @@ def collect_slice(workspace, task, command, status=None):
     if workspace.slice_id is not None:
         result_summary["summary"] = result["fields"]["summary"]
     workspace.save_collection(result_summary)
+    failpoint("collect.committed")
     return {**result_summary, "result": result}

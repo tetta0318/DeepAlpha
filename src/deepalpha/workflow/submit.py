@@ -3,6 +3,7 @@
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from ..failpoint import failpoint
 from ..gleaner import (
     SubmissionError, build_document_submission, enqueue_document, file_digest,
     stage_source, submission_target, validate_source_path,
@@ -59,6 +60,7 @@ def submit_task(
             validate_source_path(item.get("path"))
             workspace.attachment(item["path"])
         reserve_purpose(workspace, task, saved, kind, purpose)
+        failpoint("submit.reserved")
         if kind == "thought":
             spec = thought_root_spec(task, slice_id, workspace.cycle_state())
         else:
@@ -73,8 +75,11 @@ def submit_task(
             if {**upgraded, **saved} != record:
                 raise SubmissionError("Saved submission contents have changed.")
         workspace.save(record, metrics)
+        failpoint("submit.prepared")
         gleaner_task_id, duplicate = register_submission(record, command)
+        failpoint("submit.enqueued")
         workspace.save({**record, "gleaner_task_id": gleaner_task_id}, metrics)
+        failpoint("submit.recorded")
         key = record["idempotency_key"]
 
     return {

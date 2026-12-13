@@ -23,7 +23,7 @@ class Responder:
         state = self.case.state
         for entry in state["slices"]:
             sid = entry["slice_id"]
-            if entry["status"] != "submitted":
+            if entry.get("status") != "submitted" or self.stage.get(sid, 0) >= 2:
                 continue
             stage = self.stage[sid] = self.stage.get(sid, 0) + 1
             if stage == 1:
@@ -66,6 +66,9 @@ def reference_script():
     failed = []
 
     def respond(state, node, material):
+        # Reject the first preliminary thought response; its retry produces the normal plan.
+        if node["question"] == "前調査" and node["round"] == 1 and node["attempt"] == 1:
+            return "invalid", (), "", None
         if node["node_id"] == state["tree"]["root_node_id"] and node["round"] == 2:
             return "spawn", [("thought", "枝A", 1), ("thought", "枝B", 1)], "", None
         if node["kind"] == "thought" and node["question"] in ("枝A", "枝B"):
