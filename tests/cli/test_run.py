@@ -9,6 +9,7 @@ from unittest import TestCase
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import FAKE, Scenario, catalog_bytes, put, snapshot
 from support.auto import Responder, script
+from support.fake_web import fixture_web
 
 
 class RunCliTests(TestCase):
@@ -195,3 +196,111 @@ class RunSourcesTests(TestCase):
         done = self.run_cli()  # the same bytes continue the reservation
         self.assertEqual(done.returncode, 2, done.stderr)
         self.assertEqual(case.state["single_cycle"]["version"], 2)
+
+
+URL = "https://stats.example.go.jp/table"
+GONE = "https://stats.example.go.jp/gone"
+
+
+class RunReportTests(TestCase):
+    """run on a version 2 cycle: the final JSON, the report and its interruptions (6A-20, 6A-21)."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.start(tmp.name)
+
+    def start(self, root):
+        self.case = case = Scenario(Path(root))
+        case.v2 = True
+        self.catalog = case.root / "sources.json"
+        self.catalog.write_bytes(catalog_bytes())
+        case.env = {"DEEPALPHA_WEB_FIXTURE": str(fixture_web(case.root, {URL: "<title>人口表</title><p>人口は100人</p>",
+                                                                          GONE: 404}))}
+        case.task = case.cli("create", "夜間開館は？", "--attach", str(case.root / "short.md")).stdout.strip()
+        case.directory = case.root / "data/tasks" / case.task
+        case.cycle = case.directory / "cycles/1"
+        case.root_id = case.task
+        self.path = case.cycle / "report.md"
+        self.run_cli("--max-steps", "1", first=True)
+
+    def run_cli(self, *extra, first=False, stop_at=None):
+        args = ["run", self.case.task, "--gleaner-command", FAKE, "--poll-seconds", "0.01", *extra]
+        if first:
+            args += ["--gleaner-config", str(self.case.config), "--project-id", "test", "--sources", str(self.catalog)]
+        return self.case.cli(*args, check=False, stop_at=stop_at)
+
+    def settle(self, **options):
+        return self.run_cli("--max-steps", "3", **options)
+
+    def sid(self, question):
+        return self.case.node(question)["slice_id"]
+
+    def index(self, sid, path):
+        entry = next(s for s in self.case.state["slices"] if s["slice_id"] == sid)
+        return [i["path"] for i in entry["inputs"]].index(path)
+
+    def ready(self):
+        """Drive the cycle until the root has answered in its third round; the next run closes it."""
+        case = self.case
+        case.complete(case.root_id, "spawn", [("thought", "背景", 1)])
+        self.settle()
+        case.complete(self.sid("背景"), "spawn", [("acquire", "表", None, {"type": "page", "source": "gov-stats", "url": URL}),
+                                                  ("acquire", "無い", None, {"type": "page", "source": "gov-stats", "url": GONE})])
+        self.settle()
+        page, pre = case.node("表")["result_path"], self.sid("背景")
+        case.complete(pre, "answer")
+        case.edit_decision(pre, lambda d, refs: d.update(
+            evidence=[{"source": refs[self.index(pre, page)], "note": "表"}],
+            claims=[{"statement": "人口は100人", "basis": "fact", "sources": [refs[self.index(pre, page)]]}]))
+        self.settle()
+        case.complete(case.state["nodes"][case.root_id]["slice_id"], "spawn", [("thought", "検討", 1)])
+        self.settle()
+        case.complete(self.sid("検討"), "answer")
+        self.settle()
+        root, result = case.state["nodes"][case.root_id]["slice_id"], case.node("背景")["result_path"]
+        case.complete(root, "answer")
+        case.edit_decision(root, lambda d, refs: d.update(
+            evidence=[{"source": refs[self.index(root, result)], "note": "背景"}],
+            claims=[{"statement": "人口は100人", "basis": "fact", "sources": [refs[self.index(root, result)]]}]))
+
+    def test_final_json_counts_and_rerun(self):  # 6A-20
+        self.ready()
+        done = self.settle()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual((result["status"], result["kind"], result["retrieved"], result["unobtainable"]),
+                         ("closed", "answered", 1, 1))
+        text = self.path.read_text()
+        self.assertIn("## 主張と根拠\n\n- [事実] 人口は100人 — [取得「人口表」](fetches/", text)
+        self.assertIn(f"- {GONE} — ページが見つからない（acquire_not_found、HTTP 404、試行 1回）", text)
+        again = self.run_cli()
+        self.assertEqual((again.returncode, json.loads(again.stdout)), (0, {**result, "steps": 0}))
+
+    def test_interruptions_leave_a_report_that_a_rerun_accepts(self):  # 6A-20
+        for point in ("report.written", "report.closed"):
+            with self.subTest(point=point):
+                with TemporaryDirectory() as tmp:
+                    self.start(tmp)
+                    self.ready()
+                    stopped = self.settle(stop_at=point)
+                    self.assertEqual(stopped.returncode, 86, stopped.stderr)
+                    first = self.path.read_bytes()
+                    status = self.case.state["single_cycle"]["status"]
+                    self.assertEqual(status, "active" if point == "report.written" else "closed")
+                    done = self.settle()
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertEqual(self.path.read_bytes(), first)
+                    cycle = self.case.state["single_cycle"]
+                    self.assertEqual((cycle["status"], cycle["report"]["sha256"]), ("closed", json.loads(done.stdout)["report_sha256"]))
+
+    def test_6a21_changed_record_exits_one_without_a_report(self):  # 6A-21
+        self.ready()
+        fetch = self.case.node("表")["fetch_id"]
+        text = self.case.cycle / "fetches" / fetch / "text.md"
+        text.write_text(text.read_text() + "改ざん")
+        done = self.settle()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("fetch_record_changed", done.stderr)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.case.state["single_cycle"]["status"], "active")

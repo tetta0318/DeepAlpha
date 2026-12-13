@@ -8,7 +8,8 @@ from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_state, load_task, lock_tree, regenerate_index,
     save_state, task_directory, write_report,
 )
-from .cycle import evidence_attachments
+from .evidence import evidence_attachments
+from .report_acquired import acquired_view, page_labels, verify_records
 
 
 def _root_decision(workspace, state, root):
@@ -26,8 +27,8 @@ def _root_decision(workspace, state, root):
     return decision
 
 
-def _evidence(workspace, state, task, decision):
-    attachments = {item["path"]: item["name"] for item in task["attachments"]}
+def _evidence(workspace, state, labels, decision):
+    attachments = labels
     nodes = state["nodes"]
     results = {n["result_path"]: n for n in nodes.values() if n["result_path"]}
     questions = {path: n["question"] for path, n in results.items()}
@@ -59,7 +60,7 @@ def close_cycle(data_dir: Path, task_id: str) -> dict:
     with lock_tree(directory, 1):
         state = load_state(directory, 1)
         cycle = state.get("single_cycle", {})
-        if cycle.get("version") != 1 or cycle.get("status") not in {"active", "closed"}:
+        if cycle.get("version") not in (1, 2) or cycle.get("status") not in {"active", "closed"}:
             raise InvalidTaskRecord("Expected a reserved single cycle.")
         tree = state["tree"]
         root = state["nodes"][tree["root_node_id"]]
@@ -67,12 +68,18 @@ def close_cycle(data_dir: Path, task_id: str) -> dict:
         if status not in {"answered", "stopped"} or status != root["status"]:
             raise InvalidTaskRecord(f"Cannot close tree in state {status}: {tree['reason']}")
         workspace = InitialSubmission(directory)
+        version2 = cycle["version"] == 2
+        fetches = verify_records(directory, state) if version2 else {}  # before anything is written
         decision = _root_decision(workspace, state, root)
-        rows = _evidence(workspace, state, task, decision)
+        labels = {item["path"]: item["name"] for item in task["attachments"]}
+        if version2:
+            labels.update(page_labels(state, fetches))
+        rows = _evidence(workspace, state, labels, decision)
         if status == "answered" and not any(row["links"] for row in rows):
             raise InvalidTaskRecord("cycle_evidence_unreachable")
         decision_path = f"cycles/1/slices/{root['slice_id']}/decision.md"
-        text = render_report(task, decision, rows, decision_path)
+        acquired = acquired_view(directory, state, decision, fetches, labels) if version2 else None
+        text = render_report(task, decision, rows, decision_path, acquired)
         closed = cycle["status"] == "closed"
         digest = write_report(directory, text, verify_only=closed)
         failpoint("report.written")
