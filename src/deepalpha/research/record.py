@@ -93,7 +93,7 @@ def render_decision_record(
         f"- 問い: {_line(spec['question'])}",
         f"- 判断: {_JUDGMENT[action]}", "",
         decision["reasoning"], "",
-        *(_claim_lines(decision["claims"]) if spec["spec_version"] == 2 and action == "answer" else []),
+        *(_claim_lines(decision["claims"]) if spec.get("spec_version", 1) == 2 and action == "answer" else []),
         "## 根拠",
         *([f"- {_link(spec, e['source'])}: {_line(e['note'])}" for e in decision["evidence"]] or ["- なし"]),
         "", "## 未確認点",

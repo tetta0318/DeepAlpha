@@ -160,7 +160,7 @@ def parse_decision(
 
     Returns the decision with every referenced path converted to its task path.
     """
-    expected_version = spec["spec_version"]
+    expected_version = spec.get("spec_version", 1)
     if expected_version == 2 and catalog is None:
         raise ValueError("A v2 spec requires a catalog.")
     data = _decode(text)
