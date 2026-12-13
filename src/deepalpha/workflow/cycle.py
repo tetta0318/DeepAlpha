@@ -4,11 +4,19 @@ Progression, registration and report writing belong to callers.
 
 from ..gleaner import SubmissionError
 from ..research import cycle_spec, parse_catalog, root_thought_spec
-from ..workspace import InitialSubmission, save_state
+from ..workspace import InitialSubmission, load_ops, save_state
 from . import tree
 from .catalog import check_sources, reserve_acquisition, spec_version
 from .evidence import evidence_attachments
 from .handoff import verify_origin
+
+
+def check_input_budget(task, version2=False):
+    """Refuse (cycle_input_budget) a counted task over 36 attachments or a continuous one over 35, before any registration."""
+    limit = 35 if task["schedule"]["mode"] == "continuous" else 36
+    if not (0 if version2 else 1) <= len(task["attachments"]) <= limit:
+        raise SubmissionError(f"A {task['schedule']['mode']} task requires {0 if version2 else 1} to {limit} attachments.",
+                              code="cycle_input_budget")
 
 
 def reserve_purpose(workspace, task, saved, kind, purpose, catalog=None):
@@ -31,9 +39,7 @@ def reserve_purpose(workspace, task, saved, kind, purpose, catalog=None):
     version2 = catalog is not None or (cycle or {}).get("version") == 2
     mode = task["schedule"]["mode"]
     if mode == "count":
-        if not (0 if version2 else 1) <= len(task["attachments"]) <= 36:
-            raise SubmissionError("A counted task requires " + ("0" if version2 else "1") + " to 36 attachments.",
-                                  code="cycle_input_budget")
+        check_input_budget(task, version2)
     elif mode != "once" or not (0 if version2 else 1) <= len(task["attachments"]) <= 38:
         raise SubmissionError("A single cycle requires a one-time task with 1 to 38 attachments"
                               + (" (0 to 38 with a source catalog)." if version2 else "."))
@@ -81,24 +87,43 @@ def round_spec(base, role, task):
 
 
 def require_prepared(directory, task, cycle, root_slice_id):
-    """Refuse, before any write, a cycle after the first that is not a prepared counted cycle with this root ID."""
-    if task["schedule"]["mode"] != "count":
-        raise SubmissionError("A cycle after the first requires a counted task.")
+    """Refuse, before any write, a cycle that is not prepared with this root ID.
+
+    A cycle after the first needs a counted or continuous task. The first cycle of a counted task is not prepared;
+    that of a continuous task is when it has a watch file, a pending source or a saved origin.
+    """
+    mode = task["schedule"]["mode"]
+    if cycle == 1:
+        root_slice_id = task["task_id"]
+        if mode != "continuous":
+            return
+    elif mode not in ("count", "continuous"):
+        raise SubmissionError("A cycle after the first requires a counted or continuous task.")
     try:
         origin = InitialSubmission(directory, cycle=cycle).cycle_state().get("origin")
     except (OSError, ValueError):
         origin = None
-    if not origin or origin.get("root_slice_id") != root_slice_id:
+    if origin is None and cycle == 1:
+        ops = load_ops(directory)
+        if not task["schedule"].get("watch_file") and (ops is None or ops["pending_source"] is None):
+            return
+    if (not origin or origin.get("root_slice_id") != root_slice_id
+            or origin.get("trigger") != ("count" if mode == "count" else "new_information")):
         raise SubmissionError("The cycle has no saved transition for this root slice ID.", code="cycle_not_prepared")
     verify_origin(directory, origin)
+
+
+def _origin_material(origin):
+    """Return the root material in input order: the handoff, then the review source."""
+    labelled = (("handoff", "前周からの引継ぎ"), ("material", "見直しの新資料"))
+    return [{"path": origin[key]["path"], "label": label} for key, label in labelled if origin and origin[key]]
 
 
 def thought_root_spec(task, sid, state):
     """Reproduce the registered spec for both ordinary and reserved thought roots."""
     base = root_thought_spec(task_id=task["task_id"], slice_id=sid, question=task["request"],
                              attachments=task["attachments"], spec_version=spec_version(state), cycle=state["cycle"],
-                             material=[{"path": o["handoff"]["path"], "label": "前周からの引継ぎ"}
-                                       for o in [state.get("origin")] if o])
+                             material=_origin_material(state.get("origin")))
     return round_spec(base, "root_preliminary", task) if "single_cycle" in state else base
 
 
