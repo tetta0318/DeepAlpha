@@ -38,6 +38,7 @@ def snapshot(root):
 
 
 class Scenario:
+    cycle_number = 1
     v2 = False  # complete() writes version 2 decisions (claims on answers) for a version 2 cycle
 
     def __init__(self, root):
@@ -55,9 +56,16 @@ class Scenario:
         self.directory = root / "data/tasks" / self.task
         self.cycle = self.directory / "cycles/1"
 
+    def use_cycle(self, number, root_id=None):
+        """Point the cycle-dependent helpers (cycle, state, submission, fake locks) at cycle ``number``."""
+        self.cycle_number = number
+        self.cycle = self.directory / f"cycles/{number}"
+        if root_id is not None:
+            self.root_id = root_id
+
     def cli(self, *args, check=True, stop="", ids=(), stop_at=None):
         env = {**os.environ, "PYTHONPATH": str(HERE.parents[1] / "src"),
-               "LOCK_TASK": getattr(self, "task", ""), "STOP_AFTER": stop, "TEST_IDS": json.dumps(ids),
+               "LOCK_TASK": getattr(self, "task", ""), "LOCK_CYCLE": str(self.cycle_number), "STOP_AFTER": stop, "TEST_IDS": json.dumps(ids),
                **getattr(self, "env", {})}
         if stop_at is None:
             env.pop("DEEPALPHA_STOP_AT", None)

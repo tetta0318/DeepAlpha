@@ -15,7 +15,7 @@ from ..failpoint import failpoint
 from .atomic import replace_bytes as _replace_bytes, replace_text as _replace_text
 from .errors import InvalidTaskRecord, check_cycle
 from .fetch import FetchFiles
-from .tree import save_state
+from .tree import lock_tree, save_state
 
 
 def read_json(path: Path) -> object:
@@ -128,7 +128,8 @@ class InitialSubmission(FetchFiles):
 
     def cycle_state(self) -> dict:
         state = _read_json(self.cycle / "state.json")
-        if not isinstance(state, dict) or not isinstance(state.get("slices"), list):
+        if (not isinstance(state, dict) or not isinstance(state.get("slices"), list)
+                or state.get("cycle") != self.cycle_number):
             raise InvalidTaskRecord("Invalid cycle state.")
         return state
 
@@ -184,3 +185,11 @@ def lock_submission(directory: Path, cycle: int = 1) -> Iterator[InitialSubmissi
     with (submission.cycle / ".submit.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield submission
+
+
+def open_cycle_state(directory: Path, cycle: int) -> None:
+    """Create cycles/<n>/state.json as ``{cycle: n, slices: []}`` unless it exists (idempotent)."""
+    with lock_tree(directory, cycle):
+        path = directory / "cycles" / str(cycle) / "state.json"
+        if not path.exists():
+            replace_json(path, {"cycle": cycle, "slices": []})

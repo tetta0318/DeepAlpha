@@ -40,37 +40,37 @@ def page_label(title, final_url):
     return _Escaped(f"取得「{_escape(_flat(title or '') or final_url)}」")
 
 
-def _link(label, path):
+def _link(label, path, cycle=1):
     if not isinstance(label, _Escaped):
         label = re.sub(r"([\\\[\]])", r"\\\1", " ".join(label.splitlines()))
-    return f"[{label}]({quote(posixpath.relpath(path, 'cycles/1'))})"
+    return f"[{label}]({quote(posixpath.relpath(path, f'cycles/{cycle}'))})"
 
 
 _BASIS = {"fact": "事実", "inference": "推定"}
 
 
-def _references(links):
-    return "、".join(_link(label, path) for label, path in links)
+def _references(links, cycle=1):
+    return "、".join(_link(label, path, cycle) for label, path in links)
 
 
-def _claim_lines(claims):
+def _claim_lines(claims, cycle=1):
     lines = []
     for claim in claims:
         text, links = _flat(claim["statement"]), claim["links"]
         if claim["basis"] == "fact":
-            lines.append(f"- [事実] {text} — {_references(links)}" if links else f"- [事実・裏付けなし] {text}")
+            lines.append(f"- [事実] {text} — {_references(links, cycle)}" if links else f"- [事実・裏付けなし] {text}")
         else:
-            lines.append(f"- [推定] {text}" + (f" — 手掛かり: {_references(links)}" if links else ""))
+            lines.append(f"- [推定] {text}" + (f" — 手掛かり: {_references(links, cycle)}" if links else ""))
     return lines or ["なし"]
 
 
-def _page_lines(pages):
+def _page_lines(pages, cycle=1):
     lines = []
     for number, page in enumerate(pages, 1):
         shown = _escape(_flat(page["title"] or "") or page["final_url"])
         kind = "検索結果（根拠に使わない）" if page["search"] else f"根拠に使用: {'はい' if page['used'] else 'いいえ'}"
         lines.append(
-            f"{number}. {_link(shown, page['path'])} — {_url(page['final_url'])}、取得 {_flat(page['retrieved_at'])}、"
+            f"{number}. {_link(shown, page['path'], cycle)} — {_url(page['final_url'])}、取得 {_flat(page['retrieved_at'])}、"
             f"HTTP {_flat(page['http_status'])}、本文 SHA-256 {_flat(page['text_sha256'])}、{kind}"
             + (f"、先の試行の失敗: {_flat(page['prior'])}" if page["prior"] else ""))
     return lines or ["なし"]
@@ -86,7 +86,7 @@ def _failed_lines(failed):
     return lines or ["なし"]
 
 
-def render_report(task, decision, evidence, decision_path, acquired=None):
+def render_report(task, decision, evidence, decision_path, acquired=None, cycle=1):
     """Render LF-terminated text. Evidence rows contain note, links (label, path), and status.
 
     ``acquired`` is None for a version 1 cycle (the text is then the stage 4 report); for version 2 it holds
@@ -103,20 +103,20 @@ def render_report(task, decision, evidence, decision_path, acquired=None):
     lines.extend([decision["answer"]] if answered else ["判定不能", "", decision["stop_reason"]])
     if acquired:
         lines.extend(["", "## 主張と根拠", ""])
-        lines.extend(_claim_lines(acquired["claims"]) if answered else ["なし"])
+        lines.extend(_claim_lines(acquired["claims"], cycle) if answered else ["なし"])
     lines.extend(["", "## 根拠", ""])
     for row in evidence:
-        references = _references(row["links"])
+        references = _references(row["links"], cycle)
         if not references:
             references = f"裏付けなし（{row['status']}）" if row["status"] else "裏付けなし"
         lines.append(f"- {row['note']} — {references}")
     if not evidence:
         lines.append("なし")
     if acquired:
-        lines.extend(["", "## 取得した資料", "", *_page_lines(acquired["pages"]),
+        lines.extend(["", "## 取得した資料", "", *_page_lines(acquired["pages"], cycle),
                       "", "## 取得できなかった資料", "", *_failed_lines(acquired["failed"])])
     lines.extend(["", "## 未確認点", ""])
     lines.extend([f"- {q}" for q in decision["open_questions"]] or ["なし"])
-    lines.extend(["", "## 記録", "", "- " + _link(task["request"].splitlines()[0][:120], decision_path),
+    lines.extend(["", "## 記録", "", "- " + _link(task["request"].splitlines()[0][:120], decision_path, cycle),
                   "- [tree.md](tree.md)", ""])
     return "\n".join(lines).replace("\r\n", "\n").replace("\r", "\n")

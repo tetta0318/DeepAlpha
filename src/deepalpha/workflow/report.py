@@ -28,12 +28,13 @@ def _root_decision(workspace, state, root):
 
 
 def _evidence(workspace, state, labels, decision):
+    number = state["cycle"]
     attachments = labels
     nodes = state["nodes"]
     results = {n["result_path"]: n for n in nodes.values() if n["result_path"]}
     questions = {path: n["question"] for path, n in results.items()}
     for entry in state["slices"]:
-        path = f"cycles/1/slices/{entry['slice_id']}/decision.md"
+        path = f"cycles/{number}/slices/{entry['slice_id']}/decision.md"
         questions[path] = nodes[entry["node_id"]]["question"]
 
     rows = []
@@ -53,12 +54,13 @@ def _evidence(workspace, state, labels, decision):
     return rows
 
 
-def close_cycle(data_dir: Path, task_id: str) -> dict:
+def close_cycle(data_dir: Path, task_id: str, cycle: int = 1) -> dict:
     """Return {path, sha256, kind} for a verified report, including on repeated calls."""
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
-    with lock_tree(directory, 1):
-        state = load_state(directory, 1)
+    number = cycle
+    with lock_tree(directory, number):
+        state = load_state(directory, number)
         cycle = state.get("single_cycle", {})
         if cycle.get("version") not in (1, 2) or cycle.get("status") not in {"active", "closed"}:
             raise InvalidTaskRecord("Expected a reserved single cycle.")
@@ -67,7 +69,7 @@ def close_cycle(data_dir: Path, task_id: str) -> dict:
         status = tree["status"]
         if status not in {"answered", "stopped"} or status != root["status"]:
             raise InvalidTaskRecord(f"Cannot close tree in state {status}: {tree['reason']}")
-        workspace = InitialSubmission(directory)
+        workspace = InitialSubmission(directory, cycle=number)
         version2 = cycle["version"] == 2
         fetches = verify_records(directory, state) if version2 else {}  # before anything is written
         decision = _root_decision(workspace, state, root)
@@ -77,13 +79,13 @@ def close_cycle(data_dir: Path, task_id: str) -> dict:
         rows = _evidence(workspace, state, labels, decision)
         if status == "answered" and not any(row["links"] for row in rows):
             raise InvalidTaskRecord("cycle_evidence_unreachable")
-        decision_path = f"cycles/1/slices/{root['slice_id']}/decision.md"
+        decision_path = f"cycles/{number}/slices/{root['slice_id']}/decision.md"
         acquired = acquired_view(directory, state, decision, fetches, labels) if version2 else None
-        text = render_report(task, decision, rows, decision_path, acquired)
+        text = render_report(task, decision, rows, decision_path, acquired, number)
         closed = cycle["status"] == "closed"
-        digest = write_report(directory, text, verify_only=closed)
+        digest = write_report(directory, text, verify_only=closed, cycle=number)
         failpoint("report.written")
-        report = {"path": "cycles/1/report.md", "sha256": digest,
+        report = {"path": f"cycles/{number}/report.md", "sha256": digest,
                   "kind": "answered" if status == "answered" else "limited"}
         if closed:
             if cycle["report"] != report:

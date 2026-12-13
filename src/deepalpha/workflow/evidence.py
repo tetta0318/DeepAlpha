@@ -11,7 +11,7 @@ class Evidence:
 
     def __init__(self, directory, state):
         nodes = state["nodes"]
-        self.workspace = InitialSubmission(directory)
+        self.workspace = InitialSubmission(directory, cycle=state["cycle"])
         self.originals = set(nodes[state["tree"]["root_node_id"]]["inputs"])  # the task attachments
         self.originals.update(
             n["result_path"] for n in nodes.values()

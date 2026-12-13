@@ -1,5 +1,5 @@
 """Run one single cycle from registration to a closed report with a bounded wait loop.
-Public entry: run_cycle. Callers inject sleep (and optionally a Fetcher); no lock is held while waiting.
+Public entry: run_cycle; internal: run_cycle_at (any cycle). Callers inject sleep (and optionally a Fetcher); no lock is held while waiting.
 """
 
 import math
@@ -9,7 +9,7 @@ from pathlib import Path
 from ..gleaner import SubmissionError, submission_target
 from ..workspace import (
     InitialSubmission, InvalidTaskRecord, load_task, lock_initial_submission,
-    lock_tree, task_directory,
+    lock_tree, open_cycle_state, task_directory,
 )
 from .acquire import cycle_fetcher
 from .advance import AdvanceError, advance_tree, show_tree
@@ -24,9 +24,9 @@ class RunError(ValueError):
     """The run cannot finish: the tree failed or stalled."""
 
 
-def _saved_target(data_dir, task_id, config, project_id):
+def _saved_target(data_dir, task_id, config, project_id, cycle=1):
     """Check ownership and return the config and project to use, saved ones on resume."""
-    with lock_initial_submission(data_dir, task_id) as workspace:
+    with lock_initial_submission(data_dir, task_id, cycle) as workspace:
         saved = workspace.load()
         if saved is not None:
             if "single_cycle" not in workspace.cycle_state() or saved.get("kind") != "thought":
@@ -52,13 +52,13 @@ def _snapshot(state):
     return nodes, list(state.get("applied_decisions", ())), slices, fetches
 
 
-def _read(directory):
-    with lock_tree(directory, 1):
-        return InitialSubmission(directory).cycle_state()
+def _read(directory, cycle=1):
+    with lock_tree(directory, cycle):
+        return InitialSubmission(directory, cycle=cycle).cycle_state()
 
 
-def _slice_workspace(directory, root_id, sid):
-    return InitialSubmission(directory, None if sid == root_id else sid)
+def _slice_workspace(directory, root_id, sid, cycle=1):
+    return InitialSubmission(directory, None if sid == root_id else sid, cycle)
 
 
 _ATTENTION_CATEGORIES = ("unresolved_attempt", "paused", "stopped", "unverified_setup", "kickstart_exhausted")
@@ -66,13 +66,13 @@ _ATTENTION_CATEGORIES = ("unresolved_attempt", "paused", "stopped", "unverified_
 
 def _waiting(directory, state):
     """List submitted slices with their saved collection diagnostics, in record order."""
-    workspace = InitialSubmission(directory)
+    workspace = InitialSubmission(directory, cycle=state["cycle"])
     root_id = (workspace.load() or {}).get("slice_id")
     waiting = []
     for entry in state["slices"]:
         if entry.get("status") != "submitted":
             continue
-        record = _slice_workspace(directory, root_id, entry["slice_id"]).load_collection() or {}
+        record = _slice_workspace(directory, root_id, entry["slice_id"], state["cycle"]).load_collection() or {}
         waiting.append({
             "slice_id": entry["slice_id"], "node_id": entry["node_id"], "kind": entry["kind"],
             **{key: record.get(key) for key in (
@@ -104,9 +104,9 @@ def _attention(waiting, gleaner):
 
 
 def _step_limit(directory, task_id, state, status, steps, errors):
-    with lock_tree(directory, 1):
+    with lock_tree(directory, state["cycle"]):
         waiting = _waiting(directory, state)
-        gleaner = InitialSubmission(directory).load_gleaner_status()
+        gleaner = InitialSubmission(directory, cycle=state["cycle"]).load_gleaner_status()
     return {"task_id": task_id, "status": "step_limit", "phase": cycle_phase(state),
             "tree_status": status, "steps": steps, "waiting": waiting, "gleaner": gleaner,
             "attention": _attention(waiting, gleaner), "errors": errors}
@@ -126,43 +126,63 @@ def run_cycle(
     catalog: bytes | None = None, fetcher=None,
 ) -> dict:
     """Register, advance, wait and close a single cycle; return a closed or step_limit result."""
+    return _run(data_dir, task_id, 1, None, config=config, project_id=project_id, command=command,
+                max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep, catalog=catalog, fetcher=fetcher)
+
+
+def run_cycle_at(
+    data_dir: Path, task_id: str, cycle: int, root_slice_id: str, *, config: Path | None = None,
+    project_id: str | None = None, command: str = "gleaner", max_steps: int = 120,
+    poll_seconds: float = 5.0, sleep=time.sleep, catalog: bytes | None = None, fetcher=None,
+) -> dict:
+    """Internal entry: open cycle ``cycle`` with the caller's root UUID v4 (cycle 1: the task ID) and run it."""
+    if cycle > 1:
+        open_cycle_state(task_directory(data_dir, task_id), cycle)
+    return _run(data_dir, task_id, cycle, root_slice_id, config=config, project_id=project_id,
+                command=command, max_steps=max_steps, poll_seconds=poll_seconds, sleep=sleep,
+                catalog=catalog, fetcher=fetcher)
+
+
+def _run(data_dir, task_id, cycle, root_slice_id, *, config, project_id, command, max_steps, poll_seconds,
+         sleep, catalog, fetcher):
     if not isinstance(max_steps, int) or max_steps < 1:
         raise ValueError("The step limit must be a positive integer.")
     if not 0 < poll_seconds < math.inf:
         raise ValueError("The poll interval must be a positive finite number of seconds.")
     task = load_task(data_dir, task_id)
     directory = task_directory(data_dir, task_id)
-    if task["schedule"]["mode"] != "once":
+    if cycle == 1 and task["schedule"]["mode"] != "once":
         raise SubmissionError("A single cycle requires a one-time task.")
-    config, project_id, registered = _saved_target(data_dir, task_id, config, project_id)
-    state = _read(directory) if registered else {"slices": []}
+    config, project_id, registered = _saved_target(data_dir, task_id, config, project_id, cycle)
+    state = _read(directory, cycle) if registered else {"slices": []}
     if registered:
-        check_sources(InitialSubmission(directory), state, catalog)  # before any registration or call
+        check_sources(InitialSubmission(directory, cycle=cycle), state, catalog)  # before any registration or call
     if state.get("single_cycle", {}).get("status") == "closed":
-        return _closed(task_id, close_cycle(data_dir, task_id), 0, state)
+        return _closed(task_id, close_cycle(data_dir, task_id, cycle), 0, state)
     if not registered:
         submit_task(data_dir, task_id, config=config, project_id=project_id, command=command,
-                    kind="thought", purpose="single_cycle", catalog=catalog)
-        state = _read(directory)
+                    kind="thought", purpose="single_cycle", catalog=catalog,
+                    cycle=cycle, root_slice_id=root_slice_id)
+        state = _read(directory, cycle)
     if "tree" not in state:
-        show_tree(data_dir, task_id)  # open the tree so its creation is not counted as progress
-        state = _read(directory)
+        show_tree(data_dir, task_id, cycle)  # open the tree so its creation is not counted as progress
+        state = _read(directory, cycle)
 
     fetcher = fetcher or cycle_fetcher(directory, state)  # one Fetcher for every step
     before = _snapshot(state)
     errors = []
     for steps in range(1, max_steps + 1):
         try:
-            advance_tree(data_dir, task_id, command=command, fetcher=fetcher)
+            advance_tree(data_dir, task_id, command=command, fetcher=fetcher, cycle=cycle)
             errors = []
         except AdvanceError as exc:
             if not exc.transient:
                 raise
             errors = exc.errors
-        state = _read(directory)
+        state = _read(directory, cycle)
         status = state["tree"]["status"]
         if status in ("answered", "stopped"):
-            return _closed(task_id, close_cycle(data_dir, task_id), steps, state)
+            return _closed(task_id, close_cycle(data_dir, task_id, cycle), steps, state)
         if status in ("failed", "stalled"):
             raise RunError(f"The tree is {status}: {state['tree']['reason']}")
         after = _snapshot(state)

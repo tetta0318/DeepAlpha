@@ -10,7 +10,7 @@ from uuid import UUID
 
 from .errors import InvalidTaskRecord
 from .fetch import HostRecords
-from .submission import InitialSubmission, lock_submission, read_json as _read_json
+from .submission import InitialSubmission, lock_submission, open_cycle_state, read_json as _read_json
 
 
 class InvalidTaskId(ValueError):

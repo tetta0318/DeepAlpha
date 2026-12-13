@@ -112,7 +112,7 @@ def _write_result(directory, state, node_id):
     node = state["nodes"][node_id]
     if node["status"] not in _TERMINAL or node["result_sha256"] is not None:
         return state
-    workspace = InitialSubmission(directory)
+    workspace = InitialSubmission(directory, cycle=state["cycle"])
     fetch = verify_fetch(directory, state, node["fetch_id"], result=False)
     text = workspace.read_fetch_file(node["fetch_id"], "text.md") if fetch["outcome"] == "retrieved" else None
     try:
@@ -127,7 +127,7 @@ def _write_result(directory, state, node_id):
 
 
 def _finalize(directory, state, fetch_id):
-    workspace = InitialSubmission(directory)
+    workspace = InitialSubmission(directory, cycle=state["cycle"])
     fetch = workspace.read_fetch_file(fetch_id, "fetch.json")
     state = deepcopy(state)
     entry = fetch_entry(state, fetch_id)
@@ -150,7 +150,7 @@ def _finalize(directory, state, fetch_id):
 
 
 def _execute(directory, state, fetch_id, fetcher):
-    workspace = InitialSubmission(directory)
+    workspace = InitialSubmission(directory, cycle=state["cycle"])
     entry = fetch_entry(state, fetch_id)
     workspace.write_fetch_file(fetch_id, "acquire.json", expected_record(state, entry), immutable=True)
     if not workspace.fetch_file(fetch_id, "fetch.json").exists():
@@ -171,7 +171,7 @@ def step(directory, state, catalog, fetcher=None):
     """Prepare pending acquire nodes and execute up to MAX_PER_ADVANCE prepared fetches in record order."""
     state = prepare(directory, state)
     prepared = [f["fetch_id"] for f in state.get("fetches", []) if f["status"] == "prepared"]
-    workspace = InitialSubmission(directory)
+    workspace = InitialSubmission(directory, cycle=state["cycle"])
     for fetch_id in prepared:
         workspace.write_fetch_file(fetch_id, "acquire.json", expected_record(state, fetch_entry(state, fetch_id)),
                                    immutable=True)

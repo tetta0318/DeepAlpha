@@ -9,7 +9,7 @@ from ..gleaner import (
     stage_source, submission_target, validate_source_path,
 )
 from ..research import render_brief, root_research_spec, thought_goal
-from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission
+from ..workspace import InvalidTaskRecord, load_task, lock_initial_submission, open_cycle_state, task_directory
 from .catalog import load_catalog
 from .cycle import reserve_purpose, thought_root_spec
 from .tree import input_sha256
@@ -30,9 +30,28 @@ def _slice_id(saved: dict[str, object] | None) -> str:
     raise InvalidTaskRecord("Invalid saved root slice ID.")
 
 
+def _valid_uuid4(value: object) -> bool:
+    try:
+        return isinstance(value, str) and str(UUID(value, version=4)) == value
+    except ValueError:
+        return False
+
+
+def _new_slice_id(task_id: str, cycle: int, root_slice_id: str | None, purpose: str | None) -> str:
+    """Cycle 1 keeps the task ID as a reserved root; later cycles need the caller's UUID v4."""
+    if cycle == 1:
+        if root_slice_id is not None and root_slice_id != task_id:
+            raise SubmissionError("Cycle 1 root slice ID is the task ID.")
+        return task_id if purpose == "single_cycle" else str(uuid4())
+    if not _valid_uuid4(root_slice_id):
+        raise SubmissionError("A cycle after the first needs a root slice ID in UUID v4 form.")
+    return root_slice_id
+
+
 def submit_task(
     data_dir: Path, task_id: str, *, config: Path, project_id: str, command: str = "gleaner",
     kind: str = "research", purpose: str | None = None, catalog: bytes | None = None,
+    cycle: int = 1, root_slice_id: str | None = None,
 ) -> dict[str, object]:
     task = load_task(data_dir, task_id)
     attachments = task.get("attachments")
@@ -47,14 +66,20 @@ def submit_task(
         "source_root": str(root),
     }
 
-    with lock_initial_submission(data_dir, task_id) as workspace:
+    if cycle > 1:
+        if not _valid_uuid4(root_slice_id):
+            raise SubmissionError("A cycle after the first needs a root slice ID in UUID v4 form.")
+        open_cycle_state(task_directory(data_dir, task_id), cycle)
+    with lock_initial_submission(data_dir, task_id, cycle) as workspace:
         saved = workspace.load()
         if saved is not None and saved.get("kind", "research") != kind:
             raise SubmissionError("Saved root slice kind has changed.")
         if saved is not None and any(saved.get(key) != value for key, value in target.items()):
             raise SubmissionError("Gleaner submission target has changed.")
         # A reservation can survive a crash before submission.json is written.
-        slice_id = task_id if purpose == "single_cycle" and saved is None else _slice_id(saved)
+        slice_id = _new_slice_id(task_id, cycle, root_slice_id, purpose) if saved is None else _slice_id(saved)
+        if cycle > 1 and root_slice_id not in (None, slice_id):
+            raise SubmissionError("Saved root slice ID differs from the requested one.")
         for item in attachments:
             if not isinstance(item, dict) or not isinstance(item.get("name"), str):
                 raise InvalidTaskRecord("Invalid saved attachment.")
@@ -69,7 +94,7 @@ def submit_task(
             spec = thought_root_spec(task, slice_id, state)
         else:
             spec = root_research_spec(task_id=task_id, slice_id=slice_id, question=task["request"],
-                                      attachments=attachments)
+                                      attachments=attachments, cycle=cycle)
         record, metrics = prepare_submission(workspace, task, spec, target, project_id, catalog=frozen)
         known_id = saved.get("gleaner_task_id") if saved else None
         record["gleaner_task_id"] = known_id
@@ -88,7 +113,7 @@ def submit_task(
 
     return {
         "task_id": task_id,
-        "cycle": 1,
+        "cycle": cycle,
         "slice_id": slice_id,
         "idempotency_key": key,
         "gleaner_task_id": gleaner_task_id,
@@ -103,7 +128,8 @@ def prepare_submission(workspace, task, spec, target, project_id, *, source_slic
     kind = spec["kind"]
     source_id = source_slice_id or slice_id
     root = Path(target["source_root"])
-    paths = {i["path"]: f"deepalpha/{task_id}/1/{source_id}/{i['path']}" for i in spec["inputs"]}
+    cycle = workspace.cycle_number
+    paths = {i["path"]: f"deepalpha/{task_id}/{cycle}/{source_id}/{i['path']}" for i in spec["inputs"]}
     workspace.write_slice_file(slice_id, "spec.json", spec, immutable=True)
     question = spec["question"]
     options = {}
@@ -128,7 +154,7 @@ def prepare_submission(workspace, task, spec, target, project_id, *, source_slic
         except OSError as exc:
             raise SubmissionError(f"Source is not readable: {path}", code="source_unreadable") from exc
     submission = build_document_submission(
-        project_id=project_id, task_id=task_id, cycle=1, slice_id=slice_id,
+        project_id=project_id, task_id=task_id, cycle=cycle, slice_id=slice_id,
         question=question, source_root=root, sources=list(paths.values()),
         required_fields=spec["outputs"], **options,
     )
