@@ -30,7 +30,9 @@ def _saved_target(data_dir, task_id, config, project_id, cycle=1):
         saved = workspace.load()
         if saved is not None:
             if "single_cycle" not in workspace.cycle_state() or saved.get("kind") != "thought":
-                raise InvalidTaskRecord("The registered root is not a single cycle root.")
+                exc = InvalidTaskRecord("The registered root is not a single cycle root.")
+                exc.code = "root_purpose_conflict"
+                raise exc
             if config is not None and str(submission_target(Path(config))[0]) != saved["gleaner_config"]:
                 raise SubmissionError("The Gleaner config differs from the saved one.")
             if project_id is not None and project_id != saved["submission"]["project_id"]:

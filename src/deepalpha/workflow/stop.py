@@ -144,6 +144,6 @@ def drain_task(data_dir, task_id: str, *, command: str = "gleaner") -> dict:
         else:
             outstanding.append(_row(item, answer["gleaner_state"]))
     result = {"version": 1, "task_id": task_id, "outstanding": outstanding, "terminal": terminal,
-              "unknown": stop["unknown"], "errors": errors}
+              "unknown": [{**item, "reason": "unknown_submission"} for item in stop["unknown"]], "errors": errors}
     save_drain(directory, {**result, "queried_at": format_utc(utc_now())})
     return result
