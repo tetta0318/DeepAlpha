@@ -51,12 +51,14 @@ class ThoughtRoundTripTests(V2Base):
         self.assertIn("## 情報源", self.brief(case.root_id))
         started = case.state["single_cycle"]["acquisition"]["started_at"]
         self.assertIn(f"- 基準時刻: {started}（", self.brief(case.root_id))
+        self.assertIn("## 事実の書き方\n\n- 資料の事実を書くときは、", self.brief(case.root_id))
         self.assertIn("`gov-stats`：政府統計の公開ページ", self.brief(case.root_id))
         pre = self.preliminary()
         spec = self.spec(pre)
         self.assertEqual((spec["spec_version"], spec["allowed_child_kinds"]), (2, ["research", "acquire"]))
         self.assertIn("## 情報源", self.brief(pre))
         self.assertIn(f"- 基準時刻: {started}（", self.brief(pre))
+        self.assertIn("## 事実の書き方\n\n- 資料の事実を書くときは、", self.brief(pre))
         self.assertIn("decision_version\": 2", case.submission(pre)["submission"]["payload"]["goal"])
         directory = case.cycle / "slices" / case.root_id
         record, plan = read(directory / "decision.json"), read(directory / "next.json")

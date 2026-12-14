@@ -21,6 +21,13 @@ _ACQUIRE_GOAL = (
     'acquire の子は inputs を [] にし、"request": {"type": "page", "source": 情報源ID, "url": https URL} または '
     '{"type": "search", "source": 情報源ID, "query": 検索語（200字以内）} を加える。'
 )
+# Statements are rewritten at every level of the tree, so each level gets the same fidelity rules.
+_FIDELITY_RULES = (
+    "資料の事実を書くときは、主語、対象、範囲、期間、条件、程度を表す語を原文のまま保つ。全体についての説明を内訳や個別の項目の説明に変えない（逆も同じ）。",
+    "資料の別々の箇所にある説明を1つの事実にまとめない。列挙された項目に、原文が一部にだけ付けた理由や区分を全体のものとして付けない。",
+    "原文から導いた解釈は事実と分け、「〜と考えられる」など推定と分かる形で書く。この区別は回答の本文でも守る。",
+    "子の結果や要約を引き継ぐときは、その文を強めたり広げたりしない。使える資料に原文があれば、重要な事実はそれと照らす。",
+)
 _CLAIMS_GOAL = (
     'answer: "answer": 問いへの回答（evidence 1件以上）, "claims": [{"statement": 主張（500字以内）, '
     '"basis": "fact" または "inference", "sources": [evidence の資料パス]}]'
@@ -95,6 +102,8 @@ def render_brief(
         "## 子に渡せる資料", "", *(children or ["なし（調査の子は作れない）"]), "",
         *sources,
         "## 返す成果", "", *results, "",
+        *([] if reference_time is None else [
+            "## 事実の書き方", "", *(f"- {rule}" for rule in _FIDELITY_RULES), ""]),
         "## 完了条件", "", *(f"- {item}" for item in spec["completion"]),
     ]
     return "\n".join(lines) + "\n"
